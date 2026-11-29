@@ -1,6 +1,8 @@
 // Injected into the TradingView chart page. Draws an animated scene behind each chart pane.
 // Picked in the panel (panel.js); a hotkey (Alt+Shift+S by default) also cycles skins. The choice is remembered in localStorage.
 (() => {
+  // NinjaTrader Web: only inside its TradingView chart iframe (see ninja.js).
+  if (window.__tveNT && window.__tveNT !== 'chart') return;
   // Re-injecting replaces the previous copy, so edits apply without restarting TradingView.
   window.__tvSkin?.dispose?.();
 
@@ -235,7 +237,10 @@
     last = now;
     const t = now / 1000, dpr = window.devicePixelRatio || 1;
     // Chart layers show the current skin; the panel's preview tiles each show their own.
-    document.querySelectorAll('canvas.tv-skin-layer, canvas.tv-skin-preview').forEach(layer => {
+    // On NinjaTrader the panel can show on its own page, outside this chart's document.
+    const outside = window.__tvPanel?.el?.();
+    new Set([...document.querySelectorAll('canvas.tv-skin-layer, canvas.tv-skin-preview'),
+      ...(outside && outside.ownerDocument !== document ? outside.querySelectorAll('canvas.tv-skin-preview') : [])]).forEach(layer => {
       const skin = layer.dataset.skin || current;
       const w = Math.round(layer.clientWidth * dpr), h = Math.round(layer.clientHeight * dpr);
       if (!w || !h) return;
@@ -285,11 +290,12 @@
   };
   window.__tvKeys = keys;
 
+  const next = () => set(ORDER[(ORDER.indexOf(current) + 1) % ORDER.length]);
   function onKey(e) {
     if (keys.is(e, 'skin')) {
       e.preventDefault();
       e.stopPropagation();
-      set(ORDER[(ORDER.indexOf(current) + 1) % ORDER.length]);
+      next();
     }
   }
   window.addEventListener('keydown', onKey, true);
@@ -306,5 +312,5 @@
   }
   // Roughly what color sits behind the chart for each skin, so colors.js can keep drawing text readable.
   const BACKDROP = { synthwave: '#1c0833', aurora: '#061a2b', galaxy: '#000000', matrix: '#020a04' };
-  window.__tvSkin = { set, get: () => current, list: () => ORDER.map(id => ({ id, label: LABELS[id] })), backdrop: () => BACKDROP[current] || null, dispose };
+  window.__tvSkin = { set, next, get: () => current, list: () => ORDER.map(id => ({ id, label: LABELS[id] })), backdrop: () => BACKDROP[current] || null, dispose };
 })();

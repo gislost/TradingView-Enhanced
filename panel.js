@@ -2,9 +2,17 @@
 // TradingView's top toolbar (or a hotkey, Alt+Shift+C by default): Backgrounds, Colors, Templates and Settings tabs.
 // Uses window.__tvSkin (skin.js), window.__tvColors (colors.js) and window.__tvTemplates (launch.mjs).
 (() => {
+  // NinjaTrader Web: the panel's code lives inside its TradingView chart iframe (see ninja.js). It opens from a
+  // button ninja.js adds to NinjaTrader's right sidebar, and then shows on NinjaTrader's own page next to it;
+  // without that sidebar, from a button in the chart's drawing toolbar (or a floating one). Templates, Pine
+  // indicators and Ask Claude need a TradingView account, so the Indicators tab there is ntind.js instead.
+  const NT = !!window.__tveNT;
+  if (NT && window.__tveNT !== 'chart') return;
   window.__tvPanel?.dispose?.();
 
-  const TABS = [['backgrounds', 'Backgrounds'], ['colors', 'Colors'], ['templates', 'Templates'], ['indicators', 'Indicators'], ['settings', 'Settings']];
+  const TABS = NT
+    ? [['backgrounds', 'Backgrounds'], ['colors', 'Colors'], ['indicators', 'Indicators'], ['drawings', 'Drawings'], ['settings', 'Settings']]
+    : [['backgrounds', 'Backgrounds'], ['colors', 'Colors'], ['templates', 'Templates'], ['indicators', 'Indicators'], ['settings', 'Settings']];
   let tab = 'backgrounds';
   try { if (TABS.some(([id]) => id === localStorage.tvePanelTab)) tab = localStorage.tvePanelTab; } catch {}
 
@@ -14,7 +22,7 @@
     light: '--bg:#fff;--surface:#f2f2f2;--hover:#ebebeb;--border:#e0e0e0;--text:#131722;--muted:#6a6d78;--input:#fff',
   };
   const CSS = `
-    .tve-panel{position:fixed;z-index:99999;width:400px;height:min(560px,80vh);display:flex;flex-direction:column;
+    .tve-panel{position:fixed;z-index:99999;width:400px;max-width:calc(100vw - 16px);height:min(560px,80vh);display:flex;flex-direction:column;
       background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;
       box-shadow:0 2px 4px rgba(0,0,0,.2),0 8px 24px rgba(0,0,0,.4);font:14px -apple-system,BlinkMacSystemFont,"Trebuchet MS",Roboto,Ubuntu,sans-serif;--accent:#2962ff}
     .tve-head{display:flex;align-items:center;gap:8px;padding:16px 16px 8px 20px}
@@ -61,6 +69,24 @@
     .tve-switch b:after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:.15s}
     .tve-switch input:checked+b{background:var(--accent)}
     .tve-switch input:checked+b:after{left:18px}
+    .tve-bar{padding:6px 0 10px}
+    .tve-bar-name{margin-bottom:6px}
+    .tve-seg{display:flex;border:1px solid var(--border);border-radius:6px;overflow:hidden}
+    .tve-seg button{flex:1;padding:6px 4px;border:0;background:none;color:var(--muted);cursor:pointer;font:12px inherit}
+    .tve-seg button+button{border-left:1px solid var(--border)}
+    .tve-seg button:hover{background:var(--hover);color:var(--text)}
+    .tve-seg button[aria-pressed=true]{background:var(--accent);color:#fff}
+    .tve-size{display:flex;align-items:center;gap:10px;margin-top:8px;color:var(--muted);font-size:12px}
+    .tve-size input{flex:1;accent-color:var(--accent)}
+    .tve-pct{width:36px;text-align:right;color:var(--text)}
+    .tve-star{width:18px;text-align:center;color:var(--muted);font-size:15px}
+    .tve-star.on{color:#f7c548}
+    .tve-tfs{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 8px}
+    .tve-chip{display:inline-flex;align-items:center;gap:4px;padding:3px 4px 3px 9px;border:1px solid var(--border);border-radius:12px;font-size:12px}
+    .tve-chip button{border:0;background:none;color:var(--muted);cursor:pointer;font-size:14px;line-height:1;padding:0 3px}
+    .tve-chip button:hover{color:var(--text)}
+    .tve-tf-add{display:flex;gap:6px}
+    .tve-tf-in{flex:1;min-width:0;padding:5px 8px;border:1px solid var(--border);border-radius:6px;background:var(--input);color:var(--text);font:12px inherit}
     .tve-h{font-weight:600;margin:18px 0 8px}
     .tve-h:first-child{margin-top:0}
     .tve-keys td{padding:4px 12px 4px 0;color:var(--muted)}
@@ -81,26 +107,57 @@
 
   let style = null, panel = null, button = null;
 
+  // NinjaTrader: its right-sidebar button (made by ninja.js on its own page), when it's on screen.
+  const navButton = () => {
+    if (!NT) return null;
+    try { const b = top.document.querySelector('.tve-nav'); return b?.checkVisibility() ? b : null; } catch { return null; }
+  };
+  const flag = (key, def) => { try { return localStorage[key] ? localStorage[key] === 'on' : def; } catch { return def; } };
+  const setFlag = (key, v) => { try { localStorage[key] = v ? 'on' : 'off'; } catch {} };
+  // The window the panel is shown in: this chart, or NinjaTrader's page around it.
+  const host = () => panel?.ownerDocument.defaultView || window;
+
   function close() {
     panel?.remove(); panel = null;
     button?.setAttribute('aria-pressed', 'false');
+    const nav = navButton();
+    if (nav) { nav.dataset.selected = 'false'; nav.setAttribute('aria-pressed', 'false'); }
   }
 
   function open(which) {
     if (which) tab = which;
     if (panel) return render();
-    style ||= document.head.appendChild(el('style', { textContent: CSS }));
-    const dark = document.documentElement.classList.contains('theme-dark');
+    const nav = navButton();
+    const doc = nav ? nav.ownerDocument : document;
+    if (nav) {
+      if (!doc.getElementById('tve-panel-css')) doc.head.append(Object.assign(doc.createElement('style'), { id: 'tve-panel-css', textContent: CSS }));
+    } else style ||= document.head.appendChild(el('style', { textContent: CSS }));
+    const dark = NT || document.documentElement.classList.contains('theme-dark');
     panel = el('div', { className: 'tve-panel' });
     panel.style.cssText = THEME[dark ? 'dark' : 'light'];
     const r = button?.isConnected ? button.getBoundingClientRect() : null;
     panel.style.top = `${r ? r.bottom + 6 : 48}px`;
     panel.style.right = `${r ? Math.max(8, innerWidth - r.right) : 16}px`;
-    // Keep TradingView's own hotkeys from firing while typing in the panel.
-    panel.addEventListener('keydown', e => { if (e.key !== 'Escape') e.stopPropagation(); });
-    document.body.append(panel);
+    // Keep TradingView's (and NinjaTrader's) own hotkeys from firing while typing in the panel.
+    panel.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!window.__tvKeys?.recording) close(); } else e.stopPropagation(); });
+    doc.body.append(panel);
     button?.setAttribute('aria-pressed', 'true');
     render();
+    // NinjaTrader's right sidebar: open to the left of it, level with the button.
+    if (nav) {
+      nav.dataset.selected = 'true';
+      nav.setAttribute('aria-pressed', 'true');
+      const n = nav.getBoundingClientRect(), H = doc.defaultView.innerHeight, W = doc.defaultView.innerWidth;
+      panel.style.right = `${Math.max(8, W - n.left + 8)}px`;
+      panel.style.top = `${Math.max(8, Math.min(n.top, H - panel.offsetHeight - 8))}px`;
+      return;
+    }
+    // NinjaTrader's drawing toolbar button: open to the right of it, kept inside the (often short) chart.
+    if (r && button.classList.contains('tve-side')) {
+      panel.style.right = '';
+      panel.style.left = `${r.right + 6}px`;
+      panel.style.top = `${Math.max(8, Math.min(r.top, innerHeight - panel.offsetHeight - 8))}px`;
+    }
   }
 
   function render() {
@@ -108,7 +165,7 @@
     const tabs = el('div', { className: 'tve-tabs', role: 'tablist' }, ...TABS.map(([id, label]) =>
       el('button', { className: 'tve-tab', role: 'tab', ariaSelected: String(id === tab), textContent: label, onclick: () => { tab = id; render(); } })));
     const body = el('div', { className: 'tve-body' });
-    ({ backgrounds, colors, templates, indicators, settings })[tab](body);
+    ({ backgrounds, colors, templates, indicators: NT ? ntIndicators : indicators, drawings: ntDrawings, settings })[tab](body);
     panel.replaceChildren(
       el('div', { className: 'tve-head' },
         el('div', { className: 'tve-title', textContent: 'TradingView Enhanced' }),
@@ -133,7 +190,9 @@
         onclick: () => { skin.set(id, true); render(); },
       }, preview, el('span', { textContent: label })));
     }
-    body.append(grid, el('p', { className: 'tve-note', textContent: 'Tip: with a background on, pick a dark theme in Colors so the price scale and legend match.' }));
+    body.append(grid, el('p', { className: 'tve-note', textContent: NT
+      ? 'Tip: with a background on, pick a dark theme in Colors so the price scale matches. Only the look changes: it never touches orders or your account.'
+      : 'Tip: with a background on, pick a dark theme in Colors so the price scale and legend match.' }));
   }
 
   function colors(body) {
@@ -248,10 +307,84 @@
       list, btns, log);
   }
 
+  // NinjaTrader: the ICT indicators from ntind.js, drawn from the candles the chart has loaded.
+  function ntIndicators(body) {
+    const I = window.__tveNtInd;
+    if (!I) return body.append(el('p', { className: 'tve-note', textContent: 'Indicators aren’t loaded.' }));
+    let group = null;
+    for (const x of I.list) {
+      if (x.group !== group) body.append(el('div', { className: 'tve-h', textContent: (group = x.group) }));
+      const name = el('span', {}, el('span', { textContent: x.label, style: `color:${x.color};font-weight:600` }),
+        el('div', { className: 'tve-note', style: 'margin:2px 0 0', textContent: x.about }));
+      body.append(el('label', { className: 'tve-switch' },
+        el('input', { type: 'checkbox', checked: I.get(x.id), onchange: e => I.set(x.id, e.target.checked) }), el('b'), name));
+    }
+    body.append(el('p', { className: 'tve-note', textContent: 'Times are New York. They’re worked out from the candles the chart has loaded, on minute and second charts only, so a short chart (like 15 seconds) may only reach back an hour or two: use a bigger interval or scroll back to load more days. The boxes extend right with a dashed CE line and can’t be selected; switch them off here.' }));
+  }
+
+  // NinjaTrader: favorite drawing tools (ntfav.js), like TradingView's favorites toolbar.
+  function ntDrawings(body) {
+    const F = window.__tveNtFav;
+    if (!F) return body.append(el('p', { className: 'tve-note', textContent: 'Drawing favorites aren’t loaded.' }));
+    body.append(
+      el('label', { className: 'tve-switch' },
+        el('input', { type: 'checkbox', checked: F.shown(), onchange: e => F.show(e.target.checked) }), el('b'), el('span', { textContent: 'Show the favorites toolbar' })),
+      el('p', { className: 'tve-note', style: 'margin:0 0 4px', textContent: 'Star tools here, or with the ☆ next to each tool in the left toolbar’s menus. Drag the toolbar by its dotted end.' }));
+    let group = null;
+    for (const t of F.tools) {
+      if (t.group !== group) body.append(el('div', { className: 'tve-h', textContent: (group = t.group) }));
+      const star = el('span', { className: 'tve-star' });
+      const paint = () => { const on = F.get(t.id); star.textContent = on ? '★' : '☆'; star.classList.toggle('on', on); };
+      paint();
+      body.append(el('div', { className: 'tve-row', onclick: () => { F.set(t.id, !F.get(t.id)); paint(); } }, star, el('span', { className: 'tve-name', textContent: t.label })));
+    }
+  }
+
   function settings(body) {
     const c = window.__tvColors;
     const sw = (label, checked, onchange) => el('label', { className: 'tve-switch' },
       el('input', { type: 'checkbox', checked, onchange: e => onchange(e.target.checked) }), el('b'), el('span', { textContent: label }));
+    // NinjaTrader: dock each of its two chart bars on top or below, or pop it out, and size it (ninja.js does it).
+    const barControls = () => {
+      const B = (() => { try { return top.__tveNtBars; } catch { return null; } })();
+      if (!B) return [];
+      return [['interval', 'Interval bar', 'Under the chart'], ['trade', 'Position and Buy / Sell bar', 'At the bottom']].map(([key, label, low]) => {
+        const box = el('div', { className: 'tve-bar' });
+        const draw = () => {
+          const s = B.get(key);
+          const seg = el('div', { className: 'tve-seg' }, ...[['top', 'On top'], ['bottom', low], ['float', 'Pop out']].map(([m, t]) =>
+            { const b = el('button', { textContent: t, onclick: () => { B.set(key, { mode: m }); draw(); } }); b.setAttribute('aria-pressed', String(s.mode === m)); return b; }));
+          const pct = el('span', { className: 'tve-pct', textContent: `${Math.round(s.scale * 100)}%` });
+          const range = el('input', { type: 'range', min: 50, max: 200, step: 5, value: Math.round(s.scale * 100),
+            oninput: e => { pct.textContent = `${e.target.value}%`; B.set(key, { scale: e.target.value / 100 }); } });
+          box.replaceChildren(el('div', { className: 'tve-bar-name', textContent: label }), seg,
+            el('label', { className: 'tve-size' }, el('span', { textContent: 'Size' }), range, pct));
+        };
+        draw();
+        return box;
+      });
+    };
+    // NinjaTrader: favorite intervals, shown as extra buttons in its interval bar (nttf.js does it).
+    const tfFavs = () => {
+      const T = (() => { try { return top.__tveNtTf; } catch { return null; } })();
+      if (!T) return [];
+      const box = el('div', { className: 'tve-tfs' });
+      const msg = el('p', { className: 'tve-note', style: 'margin:6px 0 0' });
+      const input = el('input', { className: 'tve-tf-in', placeholder: 'e.g. 3m, 2h, 15s, W', maxLength: 8 });
+      const add = () => {
+        const r = T.parse(input.value);
+        if (!r) { msg.textContent = `“${input.value}” isn’t an interval. Try 3m, 2h, 15s, D or W.`; return; }
+        T.set(r, true); input.value = ''; msg.textContent = ''; draw();
+      };
+      input.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') add(); };
+      const draw = () => box.replaceChildren(...(T.list().length ? T.list().map(r => el('span', { className: 'tve-chip' },
+        el('span', { textContent: T.label(r) }), el('button', { textContent: '×', title: 'Remove', onclick: () => { T.set(r, false); draw(); } })))
+        : [el('span', { className: 'tve-note', style: 'margin:0', textContent: 'None yet.' })]));
+      draw();
+      return [el('div', { className: 'tve-bar-name', style: 'margin-top:12px', textContent: 'Favorite intervals' }), box,
+        el('div', { className: 'tve-tf-add' }, input, el('button', { className: 'tve-btn', textContent: 'Add', onclick: add })), msg,
+        el('p', { className: 'tve-note', style: 'margin:6px 0 6px', textContent: 'They show in the interval bar after D. You can also star an interval you added with the \u2606 in the bar\u2019s \u25be menu.' })];
+    };
     const K = window.__tvKeys;
     const keys = el('table', { className: 'tve-keys' });
     const keyNote = el('p', { className: 'tve-note', style: 'margin:6px 0 0', textContent: 'Click a hotkey, then press the new keys. Esc cancels.' });
@@ -269,9 +402,10 @@
       K.recording = true;
       btn.textContent = 'Press keys…';
       btn.classList.add('rec');
+      const win = host();
       const done = msg => {
         K.recording = false;
-        window.removeEventListener('keydown', onRec, true);
+        win.removeEventListener('keydown', onRec, true);
         render();
         if (msg) panel?.querySelector('.tve-keys + .tve-note')?.replaceChildren(msg);
       };
@@ -286,21 +420,120 @@
         K.set(name, c);
         done();
       };
-      window.addEventListener('keydown', onRec, true);
+      win.addEventListener('keydown', onRec, true);
     }
     body.append(
-      el('div', { className: 'tve-h', textContent: 'Drawings' }),
-      c ? sw('Keep drawing text readable', c.autoFix(), on => c.setAutoFix(on)) : null,
-      el('p', { className: 'tve-note', style: 'margin:0', textContent: 'Text that’s hard to read on the current background is made lighter or darker, keeping its color. Your original colors come back on backgrounds they read well on.' }),
+      ...(c && !NT ? [
+        el('div', { className: 'tve-h', textContent: 'Drawings' }),
+        sw('Keep drawing text readable', c.autoFix(), on => c.setAutoFix(on)),
+        el('p', { className: 'tve-note', style: 'margin:0', textContent: 'Text that’s hard to read on the current background is made lighter or darker, keeping its color. Your original colors come back on backgrounds they read well on.' }),
+      ] : []),
+      ...(NT ? [
+        el('div', { className: 'tve-h', textContent: 'Chart' }),
+        sw('Type a number to change the interval', flag('tveNtIntervalKey', true), on => { setFlag('tveNtIntervalKey', on); window.__tveIntervalKey?.(on); }),
+        el('p', { className: 'tve-note', style: 'margin:0 0 6px', textContent: 'Click the chart and type a number, like 5 for 5 minutes (or 1D, 30S), then Enter, like on TradingView.' }),
+        ...tfFavs(),
+        ...barControls(),
+        el('p', { className: 'tve-note', style: 'margin:0', textContent: 'Pop out makes a box you drag by its ⠿ handle, with + and − to size it and ⤓ to dock it back. Only where NinjaTrader’s bars sit and how big they are changes; their buttons work the same.' }),
+      ] : []),
       el('div', { className: 'tve-h', textContent: 'Hotkeys' }), keys, keyNote,
       el('div', { className: 'tve-h', textContent: 'Updates' }),
-      el('p', { className: 'tve-note', style: 'margin:0', textContent: `Version ${window.__tvVersion ?? '?'}. Updates install by themselves when you start TradingView with the TradingView Enhanced shortcut.` }));
+      el('p', { className: 'tve-note', style: 'margin:0', textContent: `Version ${window.__tvVersion ?? '?'}. ` + (NT
+        ? 'To update, run TVE Browser Extension.cmd again, then reload the extension and this tab.'
+        : 'Updates install by themselves when you start TradingView with the TradingView Enhanced shortcut.') }));
   }
 
   // ── Toolbar button ───────────────────────────────────────────────────────
   // Copies the look of TradingView's own "Quick search" button and sits just before it.
   const ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="28" height="28"><path fill="currentColor" d="M14 5a9 9 0 0 0 0 18c1.1 0 2-.9 2-2 0-.5-.2-1-.5-1.3-.3-.4-.5-.8-.5-1.2 0-1.1.9-2 2-2h2.4A4.6 4.6 0 0 0 24 11.9C24 8 19.5 5 14 5zm0 1c5.1 0 9 2.7 9 5.9 0 2-1.6 3.6-3.6 3.6H17a3 3 0 0 0-3 3c0 .7.3 1.4.7 1.9.2.2.3.4.3.6 0 .5-.4 1-1 1A8 8 0 0 1 14 6z"/><circle fill="currentColor" cx="9.5" cy="13" r="1.5"/><circle fill="currentColor" cx="12" cy="9.5" r="1.5"/><circle fill="currentColor" cx="16.5" cy="9.5" r="1.5"/><circle fill="currentColor" cx="19.5" cy="12.5" r="1.5"/></svg>';
+  // NinjaTrader Web: a small round button you can drag anywhere (its spot is remembered), so it never has to
+  // sit on top of NinjaTrader's own controls. A click without dragging opens the panel.
+  function mountFloating() {
+    if ((button?.isConnected && button.classList.contains('tve-float')) || !document.body) return;
+    // The drawing toolbar is hidden: drop its button and float one over the chart instead.
+    button?.closest('.tve-group')?.remove();
+    // Default: the bottom-right corner of the chart pane, clear of the price and time scales.
+    let pos = { right: 96, bottom: 72 };
+    try { pos = { ...pos, ...JSON.parse(localStorage.tveNinjaButtonPos || '{}') }; } catch {}
+    pos.right = Math.min(Math.max(0, innerWidth - 40), Math.max(0, pos.right));
+    pos.bottom = Math.min(Math.max(0, innerHeight - 40), Math.max(0, pos.bottom));
+    button = el('button', { className: 'tve-float', title: 'TradingView Enhanced (drag to move)' });
+    button.innerHTML = ICON;
+    button.style.cssText = `position:fixed;z-index:99998;right:${pos.right}px;bottom:${pos.bottom}px;width:34px;height:34px;padding:2px;border-radius:50%;
+      border:1px solid #3a3a3a;background:#1e1e1e;color:#dbdbdb;cursor:pointer;opacity:.75;box-shadow:0 2px 8px rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center`;
+    button.querySelector('svg')?.setAttribute('width', '24');
+    button.querySelector('svg')?.setAttribute('height', '24');
+    button.addEventListener('mouseenter', () => { button.style.opacity = '1'; });
+    button.addEventListener('mouseleave', () => { button.style.opacity = '.75'; });
+    let drag = null;
+    button.addEventListener('pointerdown', e => {
+      e.stopPropagation();
+      drag = { x: e.clientX, y: e.clientY, right: pos.right, bottom: pos.bottom, moved: false };
+      button.setPointerCapture(e.pointerId);
+    });
+    button.addEventListener('pointermove', e => {
+      if (!drag) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+      drag.moved = true;
+      pos.right = Math.min(innerWidth - 40, Math.max(0, drag.right - dx));
+      pos.bottom = Math.min(innerHeight - 40, Math.max(0, drag.bottom - dy));
+      button.style.right = `${pos.right}px`; button.style.bottom = `${pos.bottom}px`;
+    });
+    button.addEventListener('pointerup', e => {
+      e.stopPropagation();
+      const moved = drag?.moved;
+      drag = null;
+      if (moved) { try { localStorage.tveNinjaButtonPos = JSON.stringify(pos); } catch {} return; }
+      panel ? close() : open();
+      if (panel) {
+        const r = button.getBoundingClientRect();
+        panel.style.top = `${Math.max(8, Math.min(r.top - 6, innerHeight - 40) - panel.offsetHeight)}px`;
+        if (r.top < panel.offsetHeight + 20) panel.style.top = `${r.bottom + 6}px`;
+        panel.style.right = `${Math.max(8, innerWidth - r.right)}px`;
+      }
+    });
+    button.addEventListener('mousedown', e => e.stopPropagation());
+    button.addEventListener('click', e => e.stopPropagation());
+    document.body.append(button);
+  }
+
+  // NinjaTrader Web: a button at the end of the chart's left drawing toolbar, copied from its own Measure button.
+  // Returns false when that toolbar is hidden, so the floating button is used instead.
+  function mountSidebar() {
+    const shown = b => b?.isConnected && b.checkVisibility({ visibilityProperty: true });
+    if (shown(button) && button.classList.contains('tve-side')) return true;
+    const ref = document.querySelector('button[data-name="measure"]');
+    const group = ref?.closest('[class^="group-"]');
+    if (!shown(ref) || !group) return false;
+    button?.closest('.tve-group')?.remove();
+    button?.remove();
+    button = ref.cloneNode(false);
+    for (const a of [...button.attributes]) if (a.name.startsWith('data-') || a.name.startsWith('aria-') || a.name === 'id') button.removeAttribute(a.name);
+    for (const c of [...button.classList]) if (c.startsWith('isActive')) button.classList.remove(c);
+    button.classList.add('tve-side');
+    button.setAttribute('aria-label', 'TradingView Enhanced');
+    button.setAttribute('data-tooltip', 'TradingView Enhanced');
+    button.setAttribute('aria-pressed', String(!!panel));
+    button.innerHTML = ref.innerHTML;
+    const svg = button.querySelector('svg');
+    if (svg) svg.outerHTML = ICON; else button.innerHTML = ICON;
+    button.addEventListener('click', e => { e.stopPropagation(); panel ? close() : open(); });
+    const wrap = group.cloneNode(false);
+    wrap.classList.add('tve-group');
+    wrap.append(button);
+    // At the top: NinjaTrader's chart panes are often shorter than the toolbar, which then scrolls.
+    group.parentElement.prepend(wrap);
+    return true;
+  }
+
   function mountButton() {
+    if (NT) {
+      // NinjaTrader's right sidebar has the button: none needed in the chart.
+      if (navButton()) { button?.closest('.tve-group')?.remove(); button?.remove(); button = null; return; }
+      if (!mountSidebar()) mountFloating();
+      return;
+    }
     const shown = b => b?.isConnected && b.checkVisibility({ visibilityProperty: true });
     if (shown(button)) return;
     const ref = [...document.querySelectorAll('[aria-label="Quick search"], [aria-label="Fullscreen mode"]')].find(shown);
@@ -338,9 +571,12 @@
   window.addEventListener('tv-skin-change', onSkin);
 
   window.__tvPanel = {
-    open, close,
+    open, close, isOpen: () => !!panel, icon: ICON,
+    // skin.js animates the preview tiles in here too when the panel shows on NinjaTrader's page.
+    el: () => panel,
     dispose() {
       close(); style?.remove(); button?.closest('.tve-group')?.remove();
+      if (NT) button?.remove();
       clearInterval(mountTimer);
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('mousedown', onDown, true);
