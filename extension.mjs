@@ -5,7 +5,9 @@
 // launch.mjs also rebuilds it on every launch, so it stays current with updates. After a rebuild, click the
 // reload button on the extension in the browser's extensions page.
 //
-// What the extension can do: run those page scripts on tradingview.com/chart pages, and call the Claude API
+// What the extension can do: run those page scripts on tradingview.com/chart pages, run the backgrounds,
+// color themes, ICT indicators and the panel (ninja.js, nttf.js, skin.js, colors.js, ntind.js, ntfav.js, panel.js) in NinjaTrader Web's TradingView chart
+// (web-trader.ninjatrader.com), and call the Claude API
 // (api.anthropic.com) from its background worker for Ask Claude. Nothing else: no other sites, no tabs,
 // history, cookies or downloads permissions, and nothing that places, changes or cancels orders.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -44,28 +46,38 @@ export function pageData({ themes, indicators, version }) {
 const COPY = {
   'skin.js': 'skin.js', 'colors.js': 'colors.js', 'panel.js': 'panel.js', 'ai.js': 'ai.js',
   'page.js': 'ext-page.js', 'bridge.js': 'ext-bridge.js', 'background.js': 'ext-background.js',
-  'anthropic.js': 'ext-anthropic.js', 'claude-core.js': 'claude-core.js',
+  'anthropic.js': 'ext-anthropic.js', 'claude-core.js': 'claude-core.js', 'ninja.js': 'ninja.js', 'ntind.js': 'ntind.js', 'ntfav.js': 'ntfav.js', 'nttf.js': 'nttf.js',
 };
 
 export function buildExtension({ themes, indicators, version }) {
   mkdirSync(EXT_DIR, { recursive: true });
   const charts = ['https://*.tradingview.com/chart/*'];
+  // NinjaTrader Web's chart is TradingView's charting library in a blob: iframe. all_frames plus
+  // match_origin_as_fallback (Chrome 119+) loads the scripts into that iframe; ninja.js decides per frame
+  // what runs. Templates, indicators and Ask Claude need a TradingView account, so they aren't loaded there.
+  const ninja = ['https://web-trader.ninjatrader.com/*'];
   const manifest = {
     manifest_version: 3,
     name: 'TradingView Enhanced',
     version: `1.0.${Number(version) || 0}`,
-    description: 'Chart skins, color themes, ICT drawing templates and indicators, and Ask Claude for TradingView charts.',
-    minimum_chrome_version: '111',
+    description: 'Chart skins, color themes, ICT drawing templates and indicators, and Ask Claude for TradingView charts. Chart backgrounds and color themes for NinjaTrader Web.',
+    minimum_chrome_version: '119',
     permissions: ['storage'],
     host_permissions: ['https://api.anthropic.com/*'],
     background: { service_worker: 'background.js', type: 'module' },
     content_scripts: [
       { matches: charts, js: ['data.js', 'page.js', 'skin.js', 'colors.js', 'panel.js', 'ai.js'], world: 'MAIN', run_at: 'document_idle' },
       { matches: charts, js: ['bridge.js'], run_at: 'document_idle' },
+      { matches: ninja, js: ['data-ninja.js', 'ninja.js', 'nttf.js', 'skin.js', 'colors.js', 'ntind.js', 'ntfav.js', 'panel.js'], world: 'MAIN', run_at: 'document_idle', all_frames: true, match_origin_as_fallback: true },
     ],
   };
   writeFileSync(join(EXT_DIR, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
   writeFileSync(join(EXT_DIR, 'data.js'), pageData({ themes, indicators, version }) + '\n');
+  // Only the chart iframe (blob:) needs the theme list; the scripts also load into NinjaTrader's other frames.
+  writeFileSync(join(EXT_DIR, 'data-ninja.js'), [
+    `if (location.protocol === 'blob:') window.__tvChartThemes = ${JSON.stringify(themes)};`,
+    `window.__tvVersion = ${JSON.stringify(version)};`,
+  ].join('\n') + '\n');
   for (const [to, from] of Object.entries(COPY)) writeFileSync(join(EXT_DIR, to), readFileSync(join(here, from)));
   return EXT_DIR;
 }

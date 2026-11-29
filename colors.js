@@ -2,11 +2,16 @@
 // Themes: built-in presets matching the skins, plus every theme from chartthemes.com
 // (launch.mjs fetches that list and sets window.__tvChartThemes), plus pasted hex colors.
 (() => {
+  // NinjaTrader Web: only inside its TradingView chart iframe (see ninja.js).
+  if (window.__tveNT && window.__tveNT !== 'chart') return;
   window.__tvColors?.dispose?.();
+  // TradingView's chart API, or on NinjaTrader the stand-in ninja.js makes from the charting library.
+  const tvApi = () => window.__tveApi || window.TradingViewApi;
 
   const PRESETS = [
     { name: 'Synthwave', bull: '#2EE6A6', bear: '#FF4F7B', bg: '#0A0214', text: '#C9B8E8' },
     { name: 'Aurora', bull: '#19FFB0', bear: '#FF5D8F', bg: '#020611', text: '#A7C4D4' },
+    ...(window.__tveNT ? [{ name: 'NinjaTrader', bull: '#03946C', bear: '#F80746', bg: '#07090E', text: '#B3B8BF' }] : []),
     { name: 'Matrix', bull: '#39FF7A', bear: '#0D3D1F', bearBorder: '#39FF7A', bearWick: '#39FF7A', bg: '#020A04', text: '#7DFFA8' },
   ];
 
@@ -67,7 +72,7 @@
 
   // Applies to every chart in the layout.
   function apply(t) {
-    const api = window.TradingViewApi;
+    const api = tvApi();
     const n = api.chartsCount ? api.chartsCount() : 1;
     for (let i = 0; i < n; i++) api.chart(i).applyOverrides(overridesFor(t));
     try { localStorage.tvColorTheme = t.name; localStorage.tvColorThemeData = JSON.stringify(t); } catch {}
@@ -85,14 +90,14 @@
   // Re-apply it when the skin changes, since the backdrop changes with it.
   function reapply() {
     const t = lastTheme();
-    if (t && window.TradingViewApi?.chart) apply(t);
+    if (t && tvApi()?.chart) apply(t);
   }
   window.addEventListener('tv-skin-change', reapply);
   // Once at startup: fix a chart whose background doesn't match the theme + skin (e.g. a light theme picked
   // before this fix). Leaves it alone when it already matches, so manual tweaks elsewhere aren't overwritten.
   const startupTimer = setInterval(() => {
     let chart;
-    try { chart = window.TradingViewApi.chart(0); chart.chartModel().backgroundColor().value(); } catch { return; }
+    try { chart = tvApi().chart(0); chart.chartModel().backgroundColor().value(); } catch { return; }
     clearInterval(startupTimer);
     const t = lastTheme();
     if (!t) return;
@@ -148,7 +153,7 @@
   }
 
   function fixText() {
-    const api = window.TradingViewApi;
+    const api = tvApi();
     if (!api?.chart) return;
     let changed = false;
     const n = api.chartsCount ? api.chartsCount() : 1;
