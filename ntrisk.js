@@ -2,8 +2,9 @@
 // Long/Short position tool: say how many dollars you want to risk and where your stop is, and it works out how
 // many contracts that is. The stop comes from a Long or Short position drawing on the chart (drag its stop and
 // target like on TradingView) or from a number of ticks or points you type.
-// "Fill Qty" only types the number into NinjaTrader's Qty box. Nothing here presses Buy, Sell or Close, or sends,
-// changes or cancels an order: you still place the order yourself.
+// "Fill Qty" only types the number into NinjaTrader's Qty box. With a position drawing, the Buy / Sell button places
+// a market order the way you would by hand: NinjaTrader's Qty, its TP/SL form (in ticks) and its own Buy / Sell
+// button, only when you click it. Nothing here talks to the order system directly or touches orders otherwise.
 (() => {
   if (window.__tveNT !== 'top') return;
   const ON_KEY = 'tveNtRiskBtn', KEY = 'tveNtRisk', PV_KEY = 'tveNtRiskPv';
@@ -86,6 +87,82 @@
     return true;
   };
 
+  // ---- Placing the order through NinjaTrader's own order bar ----
+  // On your click only: sets NinjaTrader's Qty, fills its own "Take profit / stop loss" form in ticks from the
+  // position drawing, presses its Apply, then presses its own Buy or Sell (a market order, with NinjaTrader's
+  // TP/SL attached). Every step is checked; if one doesn't work out it stops before Buy / Sell.
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const until = async (f, ms = 2500) => { const t = Date.now(); for (;;) { const v = f(); if (v) return v; if (Date.now() - t > ms) return null; await wait(40); } };
+  const setValue = (input, v) => {
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    set.call(input, String(v));
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+  };
+  // Radix menus open and pick on pointer events with a mouse, or on click otherwise; try both.
+  const mouse = (el, type) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0, buttons: type === 'pointerdown' ? 1 : 0, isPrimary: true }));
+  const choose = async (el, done) => {
+    el.click(); if (await until(done, 600)) return true;
+    mouse(el, 'pointerdown'); mouse(el, 'pointerup'); if (await until(done, 600)) return true;
+    el.focus?.(); el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return !!(await until(done, 800));
+  };
+  const scopeOf = btn => btn.closest('[data-tve-risk-scope]');
+
+  let busy = false;
+  const trade = async (btn, long, say) => {
+    if (busy) return;
+    const c = chartFor(btn), r = calc(c), scope = scopeOf(btn);
+    if (!r.tool || r.err || !(r.qty > 0)) return say('Draw a Long or Short position first.');
+    if (r.tool.long !== long) return say(`Your drawing is a ${r.tool.long ? 'Long' : 'Short'}.`);
+    const sl = Math.round(r.tool.stopTicks), tp = Math.round(r.tool.profitTicks);
+    if (!(sl > 0) || !(tp > 0)) return say('The drawing needs a stop and a target.');
+    if (!scope) return say('Can’t find NinjaTrader’s order bar.');
+    busy = true;
+    try {
+      // 1. Qty.
+      const qty = scope.querySelector('[data-testid="chart-quantity-stepper"] input');
+      if (!qty) return say('Can’t find the Qty box.');
+      setValue(qty, r.qty);
+      if (!(await until(() => qty.value === String(r.qty), 800))) return say('Qty didn’t take. Nothing was sent.');
+
+      // 2. NinjaTrader's Take profit / stop loss form.
+      const dlgSel = '[data-testid="chart-trade-tpsl-dialog"]';
+      let dlg = document.querySelector(dlgSel);
+      if (!dlg) {
+        const trig = scope.querySelector('[data-testid="chart-trade-tpsl"] [role="combobox"], [data-testid="chart-trade-tpsl"] button');
+        if (!trig) return say('Can’t find Add TP/SL. Nothing was sent.');
+        const item = () => [...document.querySelectorAll('[data-testid^="chart-trade-tpsl-item-"]')].find(e => !/-atm-/.test(e.dataset.testid));
+        if (!(await choose(trig, item))) return say('Couldn’t open TP/SL. Nothing was sent.');
+        if (!(await choose(item(), () => document.querySelector(dlgSel)))) { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return say('Couldn’t open the TP/SL form. Nothing was sent.'); }
+        dlg = document.querySelector(dlgSel);
+      }
+      const q = s => dlg.querySelector(`[data-testid="${s}"]`);
+      const cancel = msg => { q('chart-trade-tpsl-cancel')?.click(); return say(msg + ' Nothing was sent.'); };
+      for (const k of ['tp', 'sl']) {
+        const tog = q(`bracket-${k}-toggle-0`);
+        if (tog && tog.getAttribute('aria-checked') !== 'true') { tog.click(); await until(() => tog.getAttribute('aria-checked') === 'true', 600); }
+        if (!/tick/i.test(q(`bracket-${k}-unit-0`)?.textContent || '')) return cancel('Set NinjaTrader’s TP/SL units to Ticks first.');
+      }
+      const tpIn = q('bracket-tp-offset-0'), slIn = q('bracket-sl-offset-0');
+      if (!tpIn || !slIn) return cancel('Can’t find the TP/SL boxes.');
+      setValue(tpIn, tp); setValue(slIn, sl);
+      if (!(await until(() => tpIn.value === String(tp) && slIn.value === String(sl), 800))) return cancel('TP/SL didn’t take.');
+      const apply = q('chart-trade-tpsl-apply');
+      if (!apply || apply.disabled) return cancel('NinjaTrader won’t apply this TP/SL.');
+      apply.click();
+      if (!(await until(() => !document.querySelector(dlgSel), 1500))) return cancel('TP/SL wasn’t applied.');
+
+      // 3. Last check, then NinjaTrader's own Buy / Sell.
+      await wait(120);
+      if (qty.value !== String(r.qty)) return say('Qty changed. Nothing was sent.');
+      const go = scope.querySelector(`[data-testid="chart-trade-${long ? 'buy' : 'sell'}"]`);
+      if (!go || go.disabled) return say(`Can’t press ${long ? 'Buy' : 'Sell'}. Nothing was sent.`);
+      go.click();
+      say(`${long ? 'Buy' : 'Sell'} ${r.qty} sent to NinjaTrader (SL ${sl}, TP ${tp} ticks). Check it in NinjaTrader.`, true);
+    } finally { busy = false; }
+  };
+
   // Draws a Long or Short position at the last price, with the typed stop and a 2R target.
   const draw = async (c, long) => {
     const i = info(c); if (!i) return;
@@ -121,6 +198,11 @@
     const big = el('div', { className: 'tve-rk-big' });
     const fill = el('button', { className: 'tve-rk-btn tve-rk-main', textContent: 'Fill Qty' });
     const msg = el('div', { className: 'tve-rk-msg' });
+    let msgT = 0;
+    const say = (t, ok) => { msg.textContent = t; msg.classList.toggle('tve-rk-bad', !ok); clearTimeout(msgT); msgT = setTimeout(() => { msg.textContent = ''; }, ok ? 5000 : 8000); };
+    const buy = el('button', { className: 'tve-rk-btn tve-rk-go tve-rk-buy', onclick: () => trade(btn, true, say) });
+    const sell = el('button', { className: 'tve-rk-btn tve-rk-go tve-rk-sell', onclick: () => trade(btn, false, say) });
+    const goRow = el('div', { className: 'tve-rk-gorow' }, buy, sell);
     const swallow = e => e.stopPropagation();
     for (const i of [usd, stop, pv]) { i.addEventListener('keydown', swallow); i.addEventListener('keyup', swallow); }
 
@@ -136,8 +218,8 @@
         el('span', { textContent: 'Drag stop & target:' }),
         el('button', { className: 'tve-rk-btn tve-rk-long', textContent: 'Long', title: 'Draw a Long position at the last price', onclick: () => draw(c(), true) }),
         el('button', { className: 'tve-rk-btn tve-rk-short', textContent: 'Short', title: 'Draw a Short position at the last price', onclick: () => draw(c(), false) })),
-      msg,
-      el('div', { className: 'tve-rk-note', textContent: 'Only fills the Qty box. You still press Buy or Sell yourself.' }));
+      goRow, msg,
+      el('div', { className: 'tve-rk-note', textContent: 'Buy / Sell set NinjaTrader’s Qty and TP/SL (in ticks, from your drawing) and press its own Buy / Sell: a market order. NinjaTrader keeps that TP/SL for its own buttons until you change it.' }));
     pop.addEventListener('pointerdown', swallow);
     pop.addEventListener('mousedown', swallow);
     document.body.append(pop);
@@ -157,6 +239,16 @@
       stopRow.style.display = r.tool ? 'none' : '';
       toolNote.textContent = r.tool ? `Stop from your ${r.tool.long ? 'Long' : 'Short'} position drawing: ${num(r.ticks)} ticks (${num(r.ticks * r.tick)} pts). Delete the drawing to type a stop.` : '';
       toolNote.style.display = r.tool ? '' : 'none';
+      const t = r.tool, canGo = !r.err && t && r.qty > 0 && t.stopTicks > 0 && t.profitTicks > 0;
+      goRow.style.display = canGo ? '' : 'none';
+      if (canGo) {
+        const f = p => (Math.round(p / r.tick) * r.tick).toFixed(Math.max(0, (String(r.tick).split('.')[1] || '').length));
+        const sgn = t.long ? 1 : -1, slP = f(t.entry - sgn * t.stopTicks * r.tick), tpP = f(t.entry + sgn * t.profitTicks * r.tick);
+        const lbl = `${r.qty} @ Mkt · SL ${slP} · TP ${tpP}`;
+        buy.textContent = `Buy ${lbl}`; sell.textContent = `Sell ${lbl}`;
+        buy.style.display = t.long ? '' : 'none'; sell.style.display = t.long ? 'none' : '';
+        buy.disabled = sell.disabled = busy;
+      }
       if (r.err) { big.textContent = '–'; res.textContent = r.err; fill.disabled = true; return place(); }
       big.textContent = r.qty > 0 ? `${r.qty} contract${r.qty === 1 ? '' : 's'}` : '0 contracts';
       const lines = [`${r.root}: ${num(r.ticks)} ticks × ${money(r.tick * r.pv)} = ${money(r.perContract)} per contract`];
@@ -184,7 +276,7 @@
     timer = setInterval(update, 300);
   };
 
-  document.addEventListener('pointerdown', e => { if (pop && !pop.contains(e.target) && !popFor?.contains(e.target)) close(); }, true);
+  document.addEventListener('pointerdown', e => { if (e.isTrusted && !busy && pop && !pop.contains(e.target) && !popFor?.contains(e.target)) close(); }, true);
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && pop) close(); }, true);
 
   // The "$ Risk" button, at the end of the order bar's TIF / Add TP/SL row.
@@ -234,7 +326,11 @@
 .tve-rk-auto{display:flex;align-items:center;gap:4px;color:#9aa0aa;cursor:pointer}
 .tve-rk-draw{display:flex;align-items:center;gap:6px;margin-top:10px;color:#9aa0aa}.tve-rk-draw span{flex:1}
 .tve-rk-long{color:#3fb27f}.tve-rk-short{color:#f0616d}
-.tve-rk-msg{min-height:0;margin-top:6px;color:#3fb27f}.tve-rk-msg:empty{display:none}
+.tve-rk-msg{min-height:0;margin-top:6px;color:#3fb27f}.tve-rk-msg:empty{display:none}.tve-rk-msg.tve-rk-bad{color:#f0a35e}
+.tve-rk-gorow{display:flex;margin-top:10px}
+.tve-rk-go{flex:1;height:32px;font-weight:700;border:0;color:#fff}
+.tve-rk-buy{background:#1f8a5b}.tve-rk-buy:hover:not(:disabled){background:#25a06a}
+.tve-rk-sell{background:#c23b47}.tve-rk-sell:hover:not(:disabled){background:#d64552}
 .tve-rk-note{margin-top:8px;color:#6f7580;font-size:11px}`;
   (document.head || document.documentElement).append(css);
 
