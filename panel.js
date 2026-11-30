@@ -434,7 +434,7 @@
         el('p', { className: 'tve-note', style: 'margin:0 0 6px', textContent: 'Click the chart and type a number, like 5 for 5 minutes (or 1D, 30S), then Enter, like on TradingView.' }),
         ...tfFavs(),
         sw('Risk calculator ($ Risk button)', flag('tveNtRiskBtn', true), on => setFlag('tveNtRiskBtn', on)),
-        el('p', { className: 'tve-note', style: 'margin:0 0 6px', textContent: 'A $ Risk button next to Add TP/SL works out how many contracts your $ risk is, from a typed stop or a Long / Short position drawing you drag. Its Buy / Sell button sets the Qty and TP/SL (in ticks) and presses NinjaTrader’s own Buy / Sell: a market order.' }),
+        el('p', { className: 'tve-note', style: 'margin:0 0 6px', textContent: 'A $ Risk button next to Add TP/SL works out how many contracts your $ risk is, from a typed stop or a Long / Short market preview whose SL / TP lines you drag. Its Buy / Sell button sets the Qty and TP/SL (in ticks) and presses NinjaTrader’s own Buy / Sell: a market order.' }),
         sw('Stay logged in', flag('tveNtKeepLogin', false), on => { setFlag('tveNtKeepLogin', on); if (!on) try { localStorage.removeItem('tveNtAuth'); } catch {} }),
         el('p', { className: 'tve-note', style: 'margin:0 0 6px', textContent: 'NinjaTrader logs you out when you close its tab. This keeps your login in this browser until it expires or you log out, so anyone using this browser can open your account. Turning it off deletes the saved login.' }),
         ...barControls(),

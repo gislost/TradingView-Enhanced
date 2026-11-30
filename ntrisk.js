@@ -1,8 +1,9 @@
 // NinjaTrader Web only, its own page (window.__tveNT === 'top'). Risk calculator, like tradingview.com's
 // Long/Short position tool: say how many dollars you want to risk and where your stop is, and it works out how
-// many contracts that is. The stop comes from a Long or Short position drawing on the chart (drag its stop and
-// target like on TradingView) or from a number of ticks or points you type.
-// "Fill Qty" only types the number into NinjaTrader's Qty box. With a position drawing, the Buy / Sell button places
+// many contracts that is. The stop comes from a market preview (Long / Short: a Market line that follows the price
+// plus SL / TP lines you drag, like clicking Buy / Sell on tradingview.com), a Long or Short position drawing, or a
+// number of ticks or points you type.
+// "Fill Qty" only types the number into NinjaTrader's Qty box. With a preview or drawing, the Buy / Sell button places
 // a market order the way you would by hand: NinjaTrader's Qty, its TP/SL form (in ticks) and its own Buy / Sell
 // button, only when you click it. Nothing here talks to the order system directly or touches orders otherwise.
 (() => {
@@ -58,10 +59,10 @@
   const num = n => (Math.round(n * 1e6) / 1e6).toString();
 
   // The numbers for one chart.
-  const calc = c => {
+  const calc = (c, btn) => {
     const i = c && info(c);
     if (!i || !i.tick) return { err: 'Can’t read this chart’s symbol yet.' };
-    const tool = posTool(c);
+    const tool = prev && btn && prev.btn === btn ? prev : posTool(c);
     const ticks = tool ? tool.stopTicks : st.unit === 'points' ? +st.stop / i.tick : +st.stop;
     const out = { ...i, tool, ticks };
     if (!i.pv) return { ...out, err: `Enter ${i.root}’s $ per point below.` };
@@ -112,11 +113,11 @@
   let busy = false;
   const trade = async (btn, long, say) => {
     if (busy) return;
-    const c = chartFor(btn), r = calc(c), scope = scopeOf(btn);
-    if (!r.tool || r.err || !(r.qty > 0)) return say('Draw a Long or Short position first.');
-    if (r.tool.long !== long) return say(`Your drawing is a ${r.tool.long ? 'Long' : 'Short'}.`);
+    const c = chartFor(btn), r = calc(c, btn), scope = scopeOf(btn);
+    if (!r.tool || r.err || !(r.qty > 0)) return say('Click Long or Short first.');
+    if (r.tool.long !== long) return say(`Your preview is a ${r.tool.long ? 'Long' : 'Short'}.`);
     const sl = Math.round(r.tool.stopTicks), tp = Math.round(r.tool.profitTicks);
-    if (!(sl > 0) || !(tp > 0)) return say('The drawing needs a stop and a target.');
+    if (!(sl > 0) || !(tp > 0)) return say('It needs a stop and a target.');
     if (!scope) return say('Can’t find NinjaTrader’s order bar.');
     busy = true;
     try {
@@ -159,6 +160,7 @@
       const go = scope.querySelector(`[data-testid="chart-trade-${long ? 'buy' : 'sell'}"]`);
       if (!go || go.disabled) return say(`Can’t press ${long ? 'Buy' : 'Sell'}. Nothing was sent.`);
       go.click();
+      if (r.tool.preview) clearPrev();
       say(`${long ? 'Buy' : 'Sell'} ${r.qty} sent to NinjaTrader (SL ${sl}, TP ${tp} ticks). Check it in NinjaTrader.`, true);
     } finally { busy = false; }
   };
@@ -175,11 +177,85 @@
     } catch {}
   };
 
+  // ---- Market preview, like clicking Buy / Sell on tradingview.com ----
+  // Three lines on the chart: Market (follows the last price), and a stop and a target you drag. They keep their
+  // distance in ticks from the market, which is exactly what goes into NinjaTrader's TP/SL. Lines only: drawing them
+  // doesn't send anything.
+  let prev = null;
+  const call = (o, f, ...a) => { try { return typeof o?.[f] === 'function' ? o[f](...a) : undefined; } catch { return undefined; } };
+  const lastBar = async (c, from) => {
+    try { const d = await c.exportData({ includeTime: true, includeSeries: true, includedStudies: [], ...(from ? { from } : {}) }); return d.data.at(-1) || null; } catch { return null; }
+  };
+  const iframeFor = el => { for (let p = el?.parentElement; p && p !== document.body; p = p.parentElement) { const f = p.querySelector('iframe[id^="tradingview_"]'); if (f) return f; } return null; };
+  const canPreview = c => typeof c?.createOrderLine === 'function';
+
+  const clearPrev = () => {
+    const p = prev; if (!p) return;
+    prev = null; clearInterval(p.timer); p.unhook?.();
+    for (const l of [p.entryL, p.slL, p.tpL]) call(l, 'remove');
+  };
+  const renderPrev = () => {
+    const p = prev; if (!p || p.drag) return;
+    const r = calc(p.c, p.btn), sgn = p.long ? 1 : -1, at = x => Math.round(x / p.tick) * p.tick, q = r.qty > 0 ? String(r.qty) : '0';
+    call(p.entryL, 'setPrice', p.entry); call(p.entryL, 'setText', `${p.long ? 'Buy' : 'Sell'} · Market`); call(p.entryL, 'setQuantity', q);
+    call(p.slL, 'setPrice', at(p.entry - sgn * p.stopTicks * p.tick)); call(p.slL, 'setQuantity', q);
+    call(p.slL, 'setText', r.qty > 0 ? `SL −${money(r.risk)} · ${p.stopTicks}t` : `SL ${p.stopTicks}t`);
+    call(p.tpL, 'setPrice', at(p.entry + sgn * p.profitTicks * p.tick)); call(p.tpL, 'setQuantity', q);
+    call(p.tpL, 'setText', r.qty > 0 && r.rr ? `TP +${money(r.target)} · ${Math.round(r.rr * 100) / 100}R` : `TP ${p.profitTicks}t`);
+  };
+  // Returns false when the preview can't be shown; toggles it off when the same side is clicked again.
+  const startPrev = async (btn, long) => {
+    const same = prev && prev.btn === btn && prev.long === long;
+    clearPrev(); if (same) return true;
+    const c = chartFor(btn), i = c && info(c);
+    if (!i?.tick || !canPreview(c)) return false;
+    const bar = await lastBar(c); if (!bar) return false;
+    const slT = Math.max(1, Math.round(st.unit === 'points' ? +st.stop / i.tick : +st.stop) || 20);
+    const p = { btn, c, long, tick: i.tick, entry: bar[4], barT: bar[0], stopTicks: slT, profitTicks: slT * 2, preview: true, drag: false };
+    const mk = async () => { let l = c.createOrderLine(); if (l && typeof l.then === 'function') l = await l; return l; };
+    try { p.entryL = await mk(); p.slL = await mk(); p.tpL = await mk(); } catch {}
+    if (!p.entryL || !p.slL || !p.tpL || popFor !== btn || prev) { for (const l of [p.entryL, p.slL, p.tpL]) call(l, 'remove'); return false; }
+    const paint = (l, col, edit) => {
+      for (const f of ['setLineColor', 'setBodyBorderColor', 'setBodyTextColor', 'setQuantityBackgroundColor', 'setQuantityBorderColor', 'setCancelButtonBorderColor', 'setCancelButtonIconColor']) call(l, f, col);
+      call(l, 'setBodyBackgroundColor', '#1b1e24'); call(l, 'setCancelButtonBackgroundColor', '#1b1e24');
+      call(l, 'setLineStyle', edit ? 2 : 0); call(l, 'setEditable', edit); call(l, 'setExtendLeft', true);
+    };
+    paint(p.entryL, '#4c8dff', false); paint(p.slL, '#f0616d', true); paint(p.tpL, '#3fb27f', true);
+    call(p.slL, 'setCancellable', false); call(p.tpL, 'setCancellable', false);
+    call(p.entryL, 'onCancel', () => { if (prev === p) clearPrev(); });
+    // A dragged line: its new distance from the market, at least 1 tick, on the right side.
+    const moved = k => {
+      const px = +call(k === 'sl' ? p.slL : p.tpL, 'getPrice'); p.drag = false;
+      if (!isFinite(px)) return renderPrev();
+      const sgn = p.long ? 1 : -1, t = Math.max(1, Math.round((k === 'sl' ? p.entry - px : px - p.entry) * sgn / p.tick));
+      if (k === 'sl') { p.stopTicks = t; st.stop = st.unit === 'points' ? +num(t * p.tick) : t; save(); } else p.profitTicks = t;
+      renderPrev();
+    };
+    call(p.slL, 'onMove', () => moved('sl')); call(p.tpL, 'onMove', () => moved('tp'));
+    // Don't move lines under the mouse while you drag one.
+    const win = iframeFor(btn)?.contentWindow;
+    if (win) {
+      let t = 0;
+      const down = () => { clearTimeout(t); p.drag = true; }, up = () => { clearTimeout(t); t = setTimeout(() => { p.drag = false; }, 250); };
+      try { win.addEventListener('pointerdown', down, true); win.addEventListener('pointerup', up, true); } catch {}
+      p.unhook = () => { try { win.removeEventListener('pointerdown', down, true); win.removeEventListener('pointerup', up, true); } catch {} };
+    }
+    // Follow the market.
+    let polling = false;
+    p.timer = setInterval(async () => {
+      if (polling || prev !== p) return; polling = true;
+      try { const b = await lastBar(c, p.barT); if (b && prev === p && isFinite(b[4])) { p.entry = b[4]; p.barT = b[0]; } } finally { polling = false; }
+      renderPrev();
+    }, 400);
+    prev = p; renderPrev();
+    return true;
+  };
+
   // ---- UI ----
   const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
   let pop = null, popFor = null, timer = 0;
 
-  const close = () => { pop?.remove(); pop = null; popFor = null; clearInterval(timer); timer = 0; };
+  const close = () => { clearPrev(); pop?.remove(); pop = null; popFor = null; clearInterval(timer); timer = 0; };
 
   const open = btn => {
     if (popFor === btn) return close();
@@ -203,6 +279,14 @@
     const buy = el('button', { className: 'tve-rk-btn tve-rk-go tve-rk-buy', onclick: () => trade(btn, true, say) });
     const sell = el('button', { className: 'tve-rk-btn tve-rk-go tve-rk-sell', onclick: () => trade(btn, false, say) });
     const goRow = el('div', { className: 'tve-rk-gorow' }, buy, sell);
+    const side = async long => {
+      const ch = c();
+      if (!canPreview(ch)) return draw(ch, long);
+      if (!(await startPrev(btn, long))) say('Couldn’t show the preview on this chart.');
+      update();
+    };
+    const longB = el('button', { className: 'tve-rk-btn tve-rk-long', textContent: 'Long', title: 'Show a Long market preview (click again to hide)', onclick: () => side(true) });
+    const shortB = el('button', { className: 'tve-rk-btn tve-rk-short', textContent: 'Short', title: 'Show a Short market preview (click again to hide)', onclick: () => side(false) });
     const swallow = e => e.stopPropagation();
     for (const i of [usd, stop, pv]) { i.addEventListener('keydown', swallow); i.addEventListener('keyup', swallow); }
 
@@ -214,12 +298,9 @@
       big, res,
       el('div', { className: 'tve-rk-acts' }, fill,
         el('label', { className: 'tve-rk-auto', title: 'Keep the Qty box at this number while you drag the stop' }, auto, el('span', { textContent: 'Auto' }))),
-      el('div', { className: 'tve-rk-draw' },
-        el('span', { textContent: 'Drag stop & target:' }),
-        el('button', { className: 'tve-rk-btn tve-rk-long', textContent: 'Long', title: 'Draw a Long position at the last price', onclick: () => draw(c(), true) }),
-        el('button', { className: 'tve-rk-btn tve-rk-short', textContent: 'Short', title: 'Draw a Short position at the last price', onclick: () => draw(c(), false) })),
+      el('div', { className: 'tve-rk-draw' }, el('span', { textContent: 'Market preview:' }), longB, shortB),
       goRow, msg,
-      el('div', { className: 'tve-rk-note', textContent: 'Buy / Sell set NinjaTrader’s Qty and TP/SL (in ticks, from your drawing) and press its own Buy / Sell: a market order. NinjaTrader keeps that TP/SL for its own buttons until you change it.' }));
+      el('div', { className: 'tve-rk-note', textContent: 'Long / Short show a Market line that follows the price, with SL and TP lines you drag. Buy / Sell set NinjaTrader’s Qty and TP/SL (in ticks) and press its own Buy / Sell: a market order. NinjaTrader keeps that TP/SL for its own buttons until you change it.' }));
     pop.addEventListener('pointerdown', swallow);
     pop.addEventListener('mousedown', swallow);
     document.body.append(pop);
@@ -234,10 +315,15 @@
     let lastRoot = null;
     const update = () => {
       if (!btn.isConnected) return close();
-      const r = calc(c());
+      const r = calc(c(), btn);
       if (r.root && r.root !== lastRoot) { lastRoot = r.root; pv.value = r.pv ? num(r.pv) : ''; pv.placeholder = `${r.root}: $ per 1.0`; }
+      const pr = prev && prev.btn === btn ? prev : null;
+      longB.classList.toggle('tve-rk-on', !!pr?.long); shortB.classList.toggle('tve-rk-on', !!pr && !pr.long);
+      if (pr && document.activeElement !== stop) stop.value = st.stop;
       stopRow.style.display = r.tool ? 'none' : '';
-      toolNote.textContent = r.tool ? `Stop from your ${r.tool.long ? 'Long' : 'Short'} position drawing: ${num(r.ticks)} ticks (${num(r.ticks * r.tick)} pts). Delete the drawing to type a stop.` : '';
+      toolNote.textContent = !r.tool ? '' : r.tool.preview
+        ? `Stop: ${num(r.ticks)} ticks (${num(r.ticks * r.tick)} pts) from the market. Drag the SL / TP lines on the chart; click ${r.tool.long ? 'Long' : 'Short'} again to hide them.`
+        : `Stop from your ${r.tool.long ? 'Long' : 'Short'} position drawing: ${num(r.ticks)} ticks (${num(r.ticks * r.tick)} pts). Delete the drawing to type a stop.`;
       toolNote.style.display = r.tool ? '' : 'none';
       const t = r.tool, canGo = !r.err && t && r.qty > 0 && t.stopTicks > 0 && t.profitTicks > 0;
       goRow.style.display = canGo ? '' : 'none';
@@ -270,7 +356,7 @@
     };
     pv.oninput = () => { if (!lastRoot) return; const n = num0(pv.value); if (n) pvMine[lastRoot] = n; else delete pvMine[lastRoot]; try { localStorage[PV_KEY] = JSON.stringify(pvMine); } catch {} update(); };
     auto.onchange = () => { st.auto = auto.checked; save(); update(); };
-    fill.onclick = () => { const r = calc(c()); msg.textContent = r.qty > 0 && fillQty(btn, r.qty) ? `Qty set to ${r.qty}.` : 'Couldn’t find the Qty box.'; setTimeout(() => { msg.textContent = ''; }, 2500); };
+    fill.onclick = () => { const r = calc(c(), btn); msg.textContent = r.qty > 0 && fillQty(btn, r.qty) ? `Qty set to ${r.qty}.` : 'Couldn’t find the Qty box.'; setTimeout(() => { msg.textContent = ''; }, 2500); };
 
     update();
     timer = setInterval(update, 300);
@@ -299,7 +385,7 @@
     }
     // Keep Auto going while the calculator is closed too.
     if (on && st.auto && !pop) {
-      for (const btn of document.querySelectorAll('.tve-rk-open')) { const r = calc(chartFor(btn)); if (r.qty > 0 && r.tool) fillQty(btn, r.qty); }
+      for (const btn of document.querySelectorAll('.tve-rk-open')) { const r = calc(chartFor(btn), btn); if (r.qty > 0 && r.tool) fillQty(btn, r.qty); }
     }
   };
 
@@ -325,7 +411,7 @@
 .tve-rk-main{flex:1;background:#2c5fd6;border-color:#2c5fd6;font-weight:600}.tve-rk-main:hover:not(:disabled){background:#3a6ee6}
 .tve-rk-auto{display:flex;align-items:center;gap:4px;color:#9aa0aa;cursor:pointer}
 .tve-rk-draw{display:flex;align-items:center;gap:6px;margin-top:10px;color:#9aa0aa}.tve-rk-draw span{flex:1}
-.tve-rk-long{color:#3fb27f}.tve-rk-short{color:#f0616d}
+.tve-rk-long{color:#3fb27f}.tve-rk-short{color:#f0616d}.tve-rk-on{border-color:currentColor;background:#2e333d}
 .tve-rk-msg{min-height:0;margin-top:6px;color:#3fb27f}.tve-rk-msg:empty{display:none}.tve-rk-msg.tve-rk-bad{color:#f0a35e}
 .tve-rk-gorow{display:flex;margin-top:10px}
 .tve-rk-go{flex:1;height:32px;font-weight:700;border:0;color:#fff}
