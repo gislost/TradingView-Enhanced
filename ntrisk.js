@@ -66,7 +66,7 @@
     const ticks = tool ? tool.stopTicks : st.unit === 'points' ? +st.stop / i.tick : +st.stop;
     const out = { ...i, tool, ticks };
     if (!i.pv) return { ...out, err: `Enter ${i.root}’s $ per point below.` };
-    if (!(ticks > 0)) return { ...out, err: 'Set a stop.' };
+    if (!(ticks > 0)) return { ...out, err: tool?.preview ? 'The market is past your stop: drag it or type ticks.' : 'Set a stop.' };
     out.perContract = ticks * i.tick * i.pv;
     out.qty = Math.floor((+st.usd + 1e-9) / out.perContract);
     out.risk = out.qty * out.perContract;
@@ -113,11 +113,14 @@
   let busy = false;
   const trade = async (btn, long, say) => {
     if (busy) return;
+    // A preview's stop / target stay put: measure them from the market right now.
+    const pr = prev && prev.btn === btn ? prev : null;
+    if (pr) { const b = await lastBar(pr.c); if (b && prev === pr && isFinite(b[4])) { pr.entry = b[4]; syncPrev(pr); } }
     const c = chartFor(btn), r = calc(c, btn), scope = scopeOf(btn);
     if (!r.tool || r.err || !(r.qty > 0)) return say('Click Long or Short first.');
     if (r.tool.long !== long) return say(`Your preview is a ${r.tool.long ? 'Long' : 'Short'}.`);
     const sl = Math.round(r.tool.stopTicks), tp = Math.round(r.tool.profitTicks);
-    if (!(sl > 0) || !(tp > 0)) return say('It needs a stop and a target.');
+    if (!(sl > 0) || !(tp > 0)) return say(r.tool.preview ? 'The market is past your stop or target.' : 'It needs a stop and a target.');
     if (!scope) return say('Can’t find NinjaTrader’s order bar.');
     busy = true;
     try {
@@ -178,9 +181,9 @@
   };
 
   // ---- Market preview, like clicking Buy / Sell on tradingview.com ----
-  // Three lines on the chart: Market (follows the last price), and a stop and a target you drag. They keep their
-  // distance in ticks from the market, which is exactly what goes into NinjaTrader's TP/SL. Lines only: drawing them
-  // doesn't send anything.
+  // Three lines on the chart: Market (follows the last price), and a stop and a target you drag. The stop and target
+  // stay at their price while the market moves; their distance in ticks from the market (what goes into
+  // NinjaTrader's TP/SL) and the contracts follow. Lines only: drawing them doesn't send anything.
   let prev = null;
   const call = (o, f, ...a) => { try { return typeof o?.[f] === 'function' ? o[f](...a) : undefined; } catch { return undefined; } };
   const lastBar = async (c, from) => {
@@ -195,23 +198,32 @@
     for (const l of [p.entryL, p.slL, p.tpL]) call(l, 'remove');
   };
   let onPrev = null; // the open popup's refresh
+  const onTick = (p, x) => Math.round(x / p.tick) * p.tick;
+  // Ticks from the market to the stop / target (0 or less once the market is past it).
+  const syncPrev = p => {
+    const sgn = p.long ? 1 : -1;
+    p.stopTicks = Math.round((p.entry - p.slPx) * sgn / p.tick);
+    p.profitTicks = Math.round((p.tpPx - p.entry) * sgn / p.tick);
+  };
+  // Typed ticks: put the stop / target that far from the market now.
+  const setBracket = (p, k, t) => {
+    const sgn = p.long ? 1 : -1;
+    if (k === 'sl') p.slPx = onTick(p, p.entry - sgn * t * p.tick); else p.tpPx = onTick(p, p.entry + sgn * t * p.tick);
+    syncPrev(p);
+  };
   // Texts and contracts on the three lines; safe while one is being dragged.
   const labelPrev = () => {
     const p = prev; if (!p) return;
     const r = calc(p.c, p.btn), q = r.qty > 0 ? String(r.qty) : '0';
     call(p.entryL, 'setText', `${p.long ? 'Buy' : 'Sell'} · Market`); call(p.entryL, 'setQuantity', q);
     call(p.slL, 'setQuantity', q); call(p.tpL, 'setQuantity', q);
-    call(p.slL, 'setText', r.qty > 0 ? `SL −${money(r.risk)} · ${p.stopTicks}t` : `SL ${p.stopTicks}t · 1 contract = −${money(r.perContract || 0)}`);
-    call(p.tpL, 'setText', r.qty > 0 && r.rr ? `TP +${money(r.target)} · ${Math.round(r.rr * 100) / 100}R` : `TP ${p.profitTicks}t`);
+    call(p.slL, 'setText', p.stopTicks <= 0 ? 'SL · market is past it' : r.qty > 0 ? `SL −${money(r.risk)} · ${p.stopTicks}t` : `SL ${p.stopTicks}t · 1 contract = −${money(r.perContract || 0)}`);
+    call(p.tpL, 'setText', p.profitTicks <= 0 ? 'TP · market is past it' : r.qty > 0 && r.rr ? `TP +${money(r.target)} · ${Math.round(r.rr * 100) / 100}R` : `TP ${p.profitTicks}t`);
   };
   const renderPrev = () => {
     const p = prev; if (!p) return;
-    if (!p.drag) {
-      const sgn = p.long ? 1 : -1, at = x => Math.round(x / p.tick) * p.tick;
-      call(p.entryL, 'setPrice', p.entry);
-      call(p.slL, 'setPrice', at(p.entry - sgn * p.stopTicks * p.tick));
-      call(p.tpL, 'setPrice', at(p.entry + sgn * p.profitTicks * p.tick));
-    }
+    syncPrev(p);
+    if (!p.drag) { call(p.entryL, 'setPrice', p.entry); call(p.slL, 'setPrice', p.slPx); call(p.tpL, 'setPrice', p.tpPx); }
     labelPrev();
   };
   // Returns false when the preview can't be shown; toggles it off when the same side is clicked again.
@@ -222,7 +234,8 @@
     if (!i?.tick || !canPreview(c)) return false;
     const bar = await lastBar(c); if (!bar) return false;
     const slT = Math.max(1, Math.round(st.unit === 'points' ? +st.stop / i.tick : +st.stop) || 20);
-    const p = { btn, c, long, tick: i.tick, entry: bar[4], barT: bar[0], stopTicks: slT, profitTicks: slT * 2, preview: true, drag: false };
+    const p = { btn, c, long, tick: i.tick, entry: bar[4], barT: bar[0], preview: true, drag: false };
+    setBracket(p, 'sl', slT); setBracket(p, 'tp', slT * 2);
     const mk = async () => { let l = c.createOrderLine(); if (l && typeof l.then === 'function') l = await l; return l; };
     try { p.entryL = await mk(); p.slL = await mk(); p.tpL = await mk(); } catch {}
     if (!p.entryL || !p.slL || !p.tpL || popFor !== btn || prev) { for (const l of [p.entryL, p.slL, p.tpL]) call(l, 'remove'); return false; }
@@ -234,16 +247,17 @@
     paint(p.entryL, '#4c8dff', false); paint(p.slL, '#f0616d', true); paint(p.tpL, '#3fb27f', true);
     call(p.slL, 'setCancellable', false); call(p.tpL, 'setCancellable', false);
     call(p.entryL, 'onCancel', () => { if (prev === p) clearPrev(); });
-    // A dragged line: its new distance from the market, at least 1 tick, on the right side.
-    // Reads where a line is now (also mid-drag) and updates the ticks, $ and contracts.
+    // Reads where a line is now (also mid-drag) and updates the ticks, $ and contracts. On release a line dropped on
+    // the wrong side of the market goes 1 tick away from it.
     const live = (k, settle) => {
-      const px = +call(k === 'sl' ? p.slL : p.tpL, 'getPrice');
+      let px = +call(k === 'sl' ? p.slL : p.tpL, 'getPrice');
       if (!isFinite(px) || prev !== p) return;
-      const sgn = p.long ? 1 : -1, t = Math.max(1, Math.round((k === 'sl' ? p.entry - px : px - p.entry) * sgn / p.tick));
-      const key = k === 'sl' ? 'stopTicks' : 'profitTicks';
-      if (t === p[key] && !settle) return;
-      p[key] = t;
-      if (k === 'sl') { st.stop = st.unit === 'points' ? +num(t * p.tick) : t; if (settle) save(); }
+      px = onTick(p, px);
+      const key = k === 'sl' ? 'slPx' : 'tpPx';
+      if (px === p[key] && !settle) return;
+      p[key] = px; syncPrev(p);
+      if (settle && (k === 'sl' ? p.stopTicks : p.profitTicks) < 1) setBracket(p, k, 1);
+      if (k === 'sl' && p.stopTicks > 0) st.stop = st.unit === 'points' ? +num(p.stopTicks * p.tick) : p.stopTicks;
       labelPrev(); onPrev?.();
     };
     const moved = k => { live(k, true); if (k === 'sl') save(); p.drag = false; renderPrev(); };
@@ -313,8 +327,8 @@
     const shortB = el('button', { className: 'tve-rk-btn tve-rk-short', textContent: 'Short', title: 'Show a Short market preview (click again to hide)', onclick: () => side(false) });
     const swallow = e => e.stopPropagation();
     const ticksOf = i => Math.max(1, Math.round(parseFloat(i.value) || 0));
-    slIn.oninput = () => { if (!prev || prev.btn !== btn || !(parseFloat(slIn.value) > 0)) return; const t = ticksOf(slIn); prev.stopTicks = t; st.stop = st.unit === 'points' ? +num(t * prev.tick) : t; save(); renderPrev(); update(); };
-    tpIn.oninput = () => { if (!prev || prev.btn !== btn || !(parseFloat(tpIn.value) > 0)) return; prev.profitTicks = ticksOf(tpIn); renderPrev(); update(); };
+    slIn.oninput = () => { if (!prev || prev.btn !== btn || !(parseFloat(slIn.value) > 0)) return; const t = ticksOf(slIn); setBracket(prev, 'sl', t); st.stop = st.unit === 'points' ? +num(t * prev.tick) : t; save(); renderPrev(); update(); };
+    tpIn.oninput = () => { if (!prev || prev.btn !== btn || !(parseFloat(tpIn.value) > 0)) return; setBracket(prev, 'tp', ticksOf(tpIn)); renderPrev(); update(); };
     for (const i of [usd, stop, pv, slIn, tpIn]) { i.addEventListener('keydown', swallow); i.addEventListener('keyup', swallow); }
 
     const head = el('div', { className: 'tve-rk-head', title: 'Drag to move. Long / Short show a Market line that follows the price, with SL and TP lines. Buy / Sell set NinjaTrader’s Qty and TP/SL (in ticks) and press its own Buy / Sell: a market order. NinjaTrader keeps that TP/SL for its own buttons until you change it.' },
