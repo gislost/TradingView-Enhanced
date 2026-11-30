@@ -107,9 +107,9 @@
         star.setAttribute('role', 'button');
         for (const ev of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click'])
           star.addEventListener(ev, e => { e.stopPropagation(); e.preventDefault(); if (ev === 'click') set(r, !has(r)); });
-        const host = item.lastElementChild || item;
-        host.style.display = 'flex'; host.style.alignItems = 'center'; host.style.flex = '1';
-        host.append(star);
+        // Its own slot at the row's right end (the row is a flex row and its label part grows), so
+        // NinjaTrader's own layout isn't touched.
+        item.append(star);
       }
       const on = has(r) ? '1' : '0';
       if (star.dataset.on !== on) {
@@ -121,7 +121,7 @@
   }
 
   const css = document.createElement('style');
-  css.textContent = `.tve-tf-star{margin-left:auto;padding:0 2px 0 10px;display:inline-flex;color:var(--tve-tf-star,#8a8f98);opacity:0;cursor:pointer}
+  css.textContent = `.tve-tf-star{flex:none;align-self:center;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;margin-left:6px;border-radius:4px;color:#8a8f98;opacity:.35;cursor:pointer}
 [role="menuitemradio"]:hover .tve-tf-star,.tve-tf-star[data-on="1"]{opacity:1}
 .tve-tf-star[data-on="1"]{color:#f7c548}
 .tve-tf-star:hover{color:#f7c548}`;
