@@ -1,0 +1,243 @@
+// NinjaTrader Web only, its own page (window.__tveNT === 'top'). Risk calculator, like tradingview.com's
+// Long/Short position tool: say how many dollars you want to risk and where your stop is, and it works out how
+// many contracts that is. The stop comes from a Long or Short position drawing on the chart (drag its stop and
+// target like on TradingView) or from a number of ticks or points you type.
+// "Fill Qty" only types the number into NinjaTrader's Qty box. Nothing here presses Buy, Sell or Close, or sends,
+// changes or cancels an order: you still place the order yourself.
+(() => {
+  if (window.__tveNT !== 'top') return;
+  const ON_KEY = 'tveNtRiskBtn', KEY = 'tveNtRisk', PV_KEY = 'tveNtRiskPv';
+  const enabled = () => { try { return localStorage[ON_KEY] !== 'off'; } catch { return true; } };
+  const loadJ = (k, d) => { try { const v = JSON.parse(localStorage[k] || 'null'); return v && typeof v === 'object' ? v : d; } catch { return d; } };
+  const st = Object.assign({ usd: 200, stop: 20, unit: 'ticks', auto: false }, loadJ(KEY, {}));
+  const save = () => { try { localStorage[KEY] = JSON.stringify(st); } catch {} };
+  const pvMine = loadJ(PV_KEY, {});
+
+  // Dollars per 1.0 of price for one contract (CME / CBOT / NYMEX / COMEX specs).
+  const PV = {
+    NQ: 20, MNQ: 2, ES: 50, MES: 5, YM: 5, MYM: 0.5, RTY: 50, M2K: 5, EMD: 100, NKD: 5,
+    CL: 1000, MCL: 100, QM: 500, NG: 10000, QG: 2500, RB: 42000, HO: 42000,
+    GC: 100, MGC: 10, SI: 5000, SIL: 1000, HG: 25000, MHG: 2500, PL: 50, PA: 100,
+    ZB: 1000, UB: 1000, ZN: 1000, TN: 1000, ZF: 1000, ZT: 2000,
+    '6E': 125000, M6E: 12500, '6B': 62500, M6B: 6250, '6J': 12500000, '6A': 100000, M6A: 10000,
+    '6C': 100000, '6S': 125000, '6N': 100000, '6M': 500000,
+    BTC: 5, MBT: 0.1, ETH: 50, MET: 0.1,
+    ZC: 50, ZS: 50, ZW: 50, KE: 50, ZM: 100, ZL: 600, HE: 400, LE: 400, GF: 500,
+  };
+  // 'NQZ6' -> 'NQ', 'M2KH7' -> 'M2K', '6EZ26' -> '6E'.
+  const root = name => { const m = /^([A-Z0-9]+?)[FGHJKMNQUVXZ]\d{1,2}$/.exec(String(name || '').toUpperCase()); return m ? m[1] : String(name || '').toUpperCase(); };
+
+  // The chart an order bar belongs to: the TradingView iframe in the same chart column.
+  const chartFor = el => {
+    for (let p = el?.parentElement; p && p !== document.body; p = p.parentElement) {
+      const f = p.querySelector('iframe[id^="tradingview_"]');
+      if (f) { try { return f.contentWindow.tradingViewApi.activeChart(); } catch { return null; } }
+    }
+    return null;
+  };
+  const info = c => {
+    try {
+      const s = c.symbolExt();
+      const tick = +s.library_custom_fields?.priceSpec?.tickSize || (s.minmov && s.pricescale ? s.minmov / s.pricescale : 0);
+      const r = root(s.name || s.ticker);
+      return { root: r, tick, pv: +pvMine[r] || PV[r] || 0 };
+    } catch { return null; }
+  };
+  // The newest Long or Short position drawing on that chart.
+  const posTool = c => {
+    try {
+      const all = c.getAllShapes().filter(s => s.name === 'long_position' || s.name === 'short_position');
+      if (!all.length) return null;
+      const s = all.at(-1), sh = c.getShapeById(s.id), p = sh.getProperties(), pts = sh.getPoints();
+      return { id: s.id, long: s.name === 'long_position', entry: pts[0]?.price, stopTicks: +p.stopLevel, profitTicks: +p.profitLevel };
+    } catch { return null; }
+  };
+
+  const money = n => '$' + (Math.round(n * 100) / 100).toLocaleString(undefined, { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
+  const num = n => (Math.round(n * 1e6) / 1e6).toString();
+
+  // The numbers for one chart.
+  const calc = c => {
+    const i = c && info(c);
+    if (!i || !i.tick) return { err: 'Can’t read this chart’s symbol yet.' };
+    const tool = posTool(c);
+    const ticks = tool ? tool.stopTicks : st.unit === 'points' ? +st.stop / i.tick : +st.stop;
+    const out = { ...i, tool, ticks };
+    if (!i.pv) return { ...out, err: `Enter ${i.root}’s $ per point below.` };
+    if (!(ticks > 0)) return { ...out, err: 'Set a stop.' };
+    out.perContract = ticks * i.tick * i.pv;
+    out.qty = Math.floor((+st.usd + 1e-9) / out.perContract);
+    out.risk = out.qty * out.perContract;
+    if (tool && tool.profitTicks > 0) { out.rr = tool.profitTicks / ticks; out.target = out.qty * tool.profitTicks * i.tick * i.pv; }
+    return out;
+  };
+
+  // NinjaTrader's Qty box (React): set it the way typing would.
+  const fillQty = (bar, n) => {
+    const box = bar.closest('[data-tve-risk-scope]') || bar.parentElement?.parentElement?.parentElement;
+    const input = box?.querySelector('[data-testid="chart-quantity-stepper"] input');
+    if (!input || !(n > 0)) return false;
+    if (input.value === String(n)) return true;
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    set.call(input, String(n));
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    return true;
+  };
+
+  // Draws a Long or Short position at the last price, with the typed stop and a 2R target.
+  const draw = async (c, long) => {
+    const i = info(c); if (!i) return;
+    let last = null;
+    try { const d = await c.exportData({ includeTime: true, includeSeries: true, includedStudies: [] }); last = d.data.at(-1); } catch {}
+    if (!last) return;
+    const ticks = Math.max(1, Math.round(st.unit === 'points' ? +st.stop / i.tick : +st.stop) || 20);
+    try {
+      await c.createShape({ time: last[0], price: last[4] }, { shape: long ? 'long_position' : 'short_position', overrides: { stopLevel: ticks, profitLevel: ticks * 2 } });
+    } catch {}
+  };
+
+  // ---- UI ----
+  const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+  let pop = null, popFor = null, timer = 0;
+
+  const close = () => { pop?.remove(); pop = null; popFor = null; clearInterval(timer); timer = 0; };
+
+  const open = btn => {
+    if (popFor === btn) return close();
+    close();
+    popFor = btn;
+    const c = () => chartFor(btn);
+    const usd = el('input', { className: 'tve-rk-in', value: st.usd, inputMode: 'decimal' });
+    const stop = el('input', { className: 'tve-rk-in', value: st.stop, inputMode: 'decimal' });
+    const unit = el('select', { className: 'tve-rk-in tve-rk-unit' }, el('option', { value: 'ticks', textContent: 'ticks' }), el('option', { value: 'points', textContent: 'points' }));
+    unit.value = st.unit;
+    const pv = el('input', { className: 'tve-rk-in', inputMode: 'decimal' });
+    const auto = el('input', { type: 'checkbox', checked: !!st.auto });
+    const stopRow = el('div', { className: 'tve-rk-row' }, el('label', { textContent: 'Stop' }), el('div', { className: 'tve-rk-pair' }, stop, unit));
+    const toolNote = el('div', { className: 'tve-rk-tool' });
+    const res = el('div', { className: 'tve-rk-res' });
+    const big = el('div', { className: 'tve-rk-big' });
+    const fill = el('button', { className: 'tve-rk-btn tve-rk-main', textContent: 'Fill Qty' });
+    const msg = el('div', { className: 'tve-rk-msg' });
+    const swallow = e => e.stopPropagation();
+    for (const i of [usd, stop, pv]) { i.addEventListener('keydown', swallow); i.addEventListener('keyup', swallow); }
+
+    pop = el('div', { className: 'tve-rk' },
+      el('div', { className: 'tve-rk-head' }, el('b', { textContent: 'Risk → Contracts' }), el('button', { className: 'tve-rk-x', textContent: '×', title: 'Close', onclick: close })),
+      el('div', { className: 'tve-rk-row' }, el('label', { textContent: 'Risk $' }), usd),
+      stopRow, toolNote,
+      el('div', { className: 'tve-rk-row' }, el('label', { textContent: '$ / point' }), pv),
+      big, res,
+      el('div', { className: 'tve-rk-acts' }, fill,
+        el('label', { className: 'tve-rk-auto', title: 'Keep the Qty box at this number while you drag the stop' }, auto, el('span', { textContent: 'Auto' }))),
+      el('div', { className: 'tve-rk-draw' },
+        el('span', { textContent: 'Drag stop & target:' }),
+        el('button', { className: 'tve-rk-btn tve-rk-long', textContent: 'Long', title: 'Draw a Long position at the last price', onclick: () => draw(c(), true) }),
+        el('button', { className: 'tve-rk-btn tve-rk-short', textContent: 'Short', title: 'Draw a Short position at the last price', onclick: () => draw(c(), false) })),
+      msg,
+      el('div', { className: 'tve-rk-note', textContent: 'Only fills the Qty box. You still press Buy or Sell yourself.' }));
+    pop.addEventListener('pointerdown', swallow);
+    pop.addEventListener('mousedown', swallow);
+    document.body.append(pop);
+
+    const place = () => {
+      const r = btn.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+      let x = Math.min(Math.max(8, r.right - w), innerWidth - w - 8), y = r.bottom + 6;
+      if (y + h > innerHeight - 8) y = Math.max(8, r.top - h - 6);
+      pop.style.left = x + 'px'; pop.style.top = y + 'px';
+    };
+
+    let lastRoot = null;
+    const update = () => {
+      if (!btn.isConnected) return close();
+      const r = calc(c());
+      if (r.root && r.root !== lastRoot) { lastRoot = r.root; pv.value = r.pv ? num(r.pv) : ''; pv.placeholder = `${r.root}: $ per 1.0`; }
+      stopRow.style.display = r.tool ? 'none' : '';
+      toolNote.textContent = r.tool ? `Stop from your ${r.tool.long ? 'Long' : 'Short'} position drawing: ${num(r.ticks)} ticks (${num(r.ticks * r.tick)} pts). Delete the drawing to type a stop.` : '';
+      toolNote.style.display = r.tool ? '' : 'none';
+      if (r.err) { big.textContent = '–'; res.textContent = r.err; fill.disabled = true; return place(); }
+      big.textContent = r.qty > 0 ? `${r.qty} contract${r.qty === 1 ? '' : 's'}` : '0 contracts';
+      const lines = [`${r.root}: ${num(r.ticks)} ticks × ${money(r.tick * r.pv)} = ${money(r.perContract)} per contract`];
+      lines.push(r.qty > 0 ? `Risk: ${money(r.risk)} of ${money(+st.usd)}` : `1 contract risks ${money(r.perContract)}, more than ${money(+st.usd)}.`);
+      if (r.rr) lines.push(`Target: ${money(r.target)} (${(Math.round(r.rr * 100) / 100)}R)`);
+      res.replaceChildren(...lines.map(t => el('div', { textContent: t })));
+      fill.disabled = !(r.qty > 0);
+      if (st.auto && r.qty > 0) fillQty(btn, r.qty);
+      place();
+    };
+
+    const num0 = v => { const n = parseFloat(String(v).replace(/[$,\s]/g, '')); return n >= 0 ? n : 0; };
+    usd.oninput = () => { st.usd = num0(usd.value); save(); update(); };
+    stop.oninput = () => { st.stop = num0(stop.value); save(); update(); };
+    unit.onchange = () => {
+      const i = info(c());
+      if (i?.tick && st.stop) { st.stop = unit.value === 'points' ? +num(st.stop * i.tick) : Math.round(st.stop / i.tick); stop.value = st.stop; }
+      st.unit = unit.value; save(); update();
+    };
+    pv.oninput = () => { if (!lastRoot) return; const n = num0(pv.value); if (n) pvMine[lastRoot] = n; else delete pvMine[lastRoot]; try { localStorage[PV_KEY] = JSON.stringify(pvMine); } catch {} update(); };
+    auto.onchange = () => { st.auto = auto.checked; save(); update(); };
+    fill.onclick = () => { const r = calc(c()); msg.textContent = r.qty > 0 && fillQty(btn, r.qty) ? `Qty set to ${r.qty}.` : 'Couldn’t find the Qty box.'; setTimeout(() => { msg.textContent = ''; }, 2500); };
+
+    update();
+    timer = setInterval(update, 300);
+  };
+
+  document.addEventListener('pointerdown', e => { if (pop && !pop.contains(e.target) && !popFor?.contains(e.target)) close(); }, true);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && pop) close(); }, true);
+
+  // The "$ Risk" button, at the end of the order bar's TIF / Add TP/SL row.
+  const refresh = () => {
+    const on = enabled();
+    for (const tp of document.querySelectorAll('[data-testid="chart-trade-tpsl"]')) {
+      const row = tp.parentElement?.parentElement;
+      if (!row) continue;
+      let wrap = row.querySelector(':scope > [data-tve-risk]');
+      if (!on) { if (wrap) { if (popFor && wrap.contains(popFor)) close(); wrap.remove(); } continue; }
+      if (wrap) continue;
+      const btn = el('button', { type: 'button', className: 'strata-select-trigger strata-select-trigger--xs tve-rk-open', title: 'Risk calculator: $ risk → contracts' },
+        el('span', { className: 'tve-rk-dollar', textContent: '$' }), el('span', { textContent: 'Risk' }));
+      btn.addEventListener('click', e => { e.stopPropagation(); open(btn); });
+      wrap = el('div', { className: 'tve-rk-wrap' }, btn);
+      wrap.dataset.tveRisk = '1';
+      row.append(wrap);
+      // Remember the whole order bar so "Fill Qty" finds this chart's Qty box.
+      const scope = row.parentElement; if (scope) scope.dataset.tveRiskScope = '1';
+    }
+    // Keep Auto going while the calculator is closed too.
+    if (on && st.auto && !pop) {
+      for (const btn of document.querySelectorAll('.tve-rk-open')) { const r = calc(chartFor(btn)); if (r.qty > 0 && r.tool) fillQty(btn, r.qty); }
+    }
+  };
+
+  const css = document.createElement('style');
+  css.textContent = `.tve-rk-wrap{flex:none;display:flex}
+.tve-rk-open{width:auto!important;gap:4px;padding:0 10px!important;cursor:pointer;white-space:nowrap}
+.tve-rk-dollar{font-weight:700;color:#3fb27f}
+.tve-rk{position:fixed;z-index:2147483000;width:280px;padding:10px 12px;border-radius:8px;background:#1b1e24;color:#e6e8eb;border:1px solid #343944;box-shadow:0 8px 28px rgba(0,0,0,.45);font:12px/1.4 system-ui,-apple-system,Segoe UI,sans-serif}
+.tve-rk-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;font-size:13px}
+.tve-rk-x{border:0;background:none;color:#8a8f98;font-size:18px;line-height:1;cursor:pointer;padding:0 2px}.tve-rk-x:hover{color:#e6e8eb}
+.tve-rk-row{display:flex;align-items:center;gap:8px;margin:5px 0}
+.tve-rk-row>label{width:64px;flex:none;color:#9aa0aa}
+.tve-rk-pair{display:flex;gap:6px;flex:1;min-width:0}
+.tve-rk-in{flex:1;min-width:0;height:26px;padding:0 8px;border:1px solid #343944;border-radius:5px;background:#12141a;color:#e6e8eb;font:inherit}
+.tve-rk-in:focus{outline:none;border-color:#4c8dff}
+.tve-rk-unit{flex:none;width:76px;padding:0 4px}
+.tve-rk-tool{margin:5px 0;padding:6px 8px;border-radius:5px;background:rgba(76,141,255,.12);color:#b9cdf5}
+.tve-rk-big{margin:10px 0 2px;font-size:20px;font-weight:700}
+.tve-rk-res{color:#9aa0aa}
+.tve-rk-acts{display:flex;align-items:center;gap:10px;margin-top:10px}
+.tve-rk-btn{height:26px;padding:0 10px;border:1px solid #343944;border-radius:5px;background:#252932;color:#e6e8eb;font:inherit;cursor:pointer}
+.tve-rk-btn:hover:not(:disabled){background:#2e333d}.tve-rk-btn:disabled{opacity:.45;cursor:default}
+.tve-rk-main{flex:1;background:#2c5fd6;border-color:#2c5fd6;font-weight:600}.tve-rk-main:hover:not(:disabled){background:#3a6ee6}
+.tve-rk-auto{display:flex;align-items:center;gap:4px;color:#9aa0aa;cursor:pointer}
+.tve-rk-draw{display:flex;align-items:center;gap:6px;margin-top:10px;color:#9aa0aa}.tve-rk-draw span{flex:1}
+.tve-rk-long{color:#3fb27f}.tve-rk-short{color:#f0616d}
+.tve-rk-msg{min-height:0;margin-top:6px;color:#3fb27f}.tve-rk-msg:empty{display:none}
+.tve-rk-note{margin-top:8px;color:#6f7580;font-size:11px}`;
+  (document.head || document.documentElement).append(css);
+
+  setInterval(refresh, 700);
+  refresh();
+})();
