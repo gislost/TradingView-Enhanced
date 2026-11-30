@@ -433,6 +433,8 @@
         sw('Type a number to change the interval', flag('tveNtIntervalKey', true), on => { setFlag('tveNtIntervalKey', on); window.__tveIntervalKey?.(on); }),
         el('p', { className: 'tve-note', style: 'margin:0 0 6px', textContent: 'Click the chart and type a number, like 5 for 5 minutes (or 1D, 30S), then Enter, like on TradingView.' }),
         ...tfFavs(),
+        sw('Stay logged in', flag('tveNtKeepLogin', false), on => { setFlag('tveNtKeepLogin', on); if (!on) try { localStorage.removeItem('tveNtAuth'); } catch {} }),
+        el('p', { className: 'tve-note', style: 'margin:0 0 6px', textContent: 'NinjaTrader logs you out when you close its tab. This keeps your login in this browser until it expires or you log out, so anyone using this browser can open your account. Turning it off deletes the saved login.' }),
         ...barControls(),
         el('p', { className: 'tve-note', style: 'margin:0', textContent: 'Pop out makes a box you drag by its ⠿ handle, with + and − to size it and ⤓ to dock it back. Only where NinjaTrader’s bars sit and how big they are changes; their buttons work the same.' }),
       ] : []),
