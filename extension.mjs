@@ -6,7 +6,7 @@
 // reload button on the extension in the browser's extensions page.
 //
 // What the extension can do: run those page scripts on tradingview.com/chart pages, run the backgrounds,
-// color themes, ICT indicators and the panel (ninja.js, nttf.js, skin.js, colors.js, ntind.js, ntfav.js, panel.js) in NinjaTrader Web's TradingView chart
+// color themes, ICT indicators and the panel (ntkeep.js, ninja.js, nttf.js, skin.js, colors.js, ntind.js, ntfav.js, panel.js) in NinjaTrader Web's TradingView chart
 // (web-trader.ninjatrader.com), and call the Claude API
 // (api.anthropic.com) from its background worker for Ask Claude. Nothing else: no other sites, no tabs,
 // history, cookies or downloads permissions, and nothing that places, changes or cancels orders.
@@ -46,7 +46,7 @@ export function pageData({ themes, indicators, version }) {
 const COPY = {
   'skin.js': 'skin.js', 'colors.js': 'colors.js', 'panel.js': 'panel.js', 'ai.js': 'ai.js',
   'page.js': 'ext-page.js', 'bridge.js': 'ext-bridge.js', 'background.js': 'ext-background.js',
-  'anthropic.js': 'ext-anthropic.js', 'claude-core.js': 'claude-core.js', 'ninja.js': 'ninja.js', 'ntind.js': 'ntind.js', 'ntfav.js': 'ntfav.js', 'nttf.js': 'nttf.js',
+  'anthropic.js': 'ext-anthropic.js', 'claude-core.js': 'claude-core.js', 'ninja.js': 'ninja.js', 'ntind.js': 'ntind.js', 'ntfav.js': 'ntfav.js', 'nttf.js': 'nttf.js', 'ntkeep.js': 'ntkeep.js',
 };
 
 export function buildExtension({ themes, indicators, version }) {
@@ -68,6 +68,8 @@ export function buildExtension({ themes, indicators, version }) {
     content_scripts: [
       { matches: charts, js: ['data.js', 'page.js', 'skin.js', 'colors.js', 'panel.js', 'ai.js'], world: 'MAIN', run_at: 'document_idle' },
       { matches: charts, js: ['bridge.js'], run_at: 'document_idle' },
+      // Stay logged in (off unless switched on): must run before NinjaTrader's own scripts, in its top page only.
+      { matches: ninja, js: ['ntkeep.js'], world: 'MAIN', run_at: 'document_start' },
       { matches: ninja, js: ['data-ninja.js', 'ninja.js', 'nttf.js', 'skin.js', 'colors.js', 'ntind.js', 'ntfav.js', 'panel.js'], world: 'MAIN', run_at: 'document_idle', all_frames: true, match_origin_as_fallback: true },
     ],
   };
