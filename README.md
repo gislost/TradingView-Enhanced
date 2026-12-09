@@ -40,7 +40,16 @@ The same extension also works on [NinjaTrader Web](https://web-trader.ninjatrade
 - Pick **None** in Backgrounds to get NinjaTrader's own chart color back, and the **NinjaTrader** theme in Colors to get its own candle and scale colors back.
 - It never reads, changes or cancels orders, and only places one when you press the risk calculator's **Buy** / **Sell** button (which presses NinjaTrader's own Buy / Sell). Apart from **Stay logged in**, which only keeps your login in your own browser and never sends it anywhere, it doesn't touch your account.
 
-The extension only runs on `tradingview.com/chart` pages and `web-trader.ninjatrader.com`. Its only other permission is `api.anthropic.com`, for Ask Claude. It can't read other sites, your tabs, history or cookies, and it can't place, change or cancel orders. For Ask Claude, the browser keeps its own copy of your API key in the extension's storage (paste it once in the Ask Claude popup), never in the TradingView page.
+#### Backtest logging to GrayTrading
+
+Click the extension's icon in the browser toolbar (top right; pin it from the puzzle-piece menu) to log a backtest trade into one of your [GrayTrading](https://trading.grayhub.dev) backtest sessions. Sign in to trading.grayhub.dev in the same browser first; the extension uses that sign-in and never sees your password.
+
+- Pick the **Session**. The last one you used is picked next time.
+- A screenshot of the tab you're on is attached when the popup opens. **✕** removes it, **+ Screenshot** takes another, and **Ctrl+V** pastes an image (up to 4).
+- Set **Long** / **Short**, the **Date** (today by default), **Strategy**, **Tags** (comma separated, or click a tag you've used in that session) and a **Note**. Direction, strategy and tags stay for the next trade.
+- **Win** logs the R in its box (remembered per strategy, starting at the session's default win), **Loss** logs −1R and **BE** 0R. Or type any R and press **Log**; with entry, stop and exit filled in under **Prices** and no R typed, the R is worked out from them. **W**, **L** and **B** do the same when you're not typing.
+
+The extension only runs on `tradingview.com/chart` pages and `web-trader.ninjatrader.com`. Its other permissions are `api.anthropic.com`, for Ask Claude, `trading.grayhub.dev`, for backtest logging, and `activeTab`, which lets the toolbar popup screenshot the tab you opened it on (only when you open it). It can't read other sites, your history or cookies, and it can't place, change or cancel orders. For Ask Claude, the browser keeps its own copy of your API key in the extension's storage (paste it once in the Ask Claude popup), never in the TradingView page.
 
 ## Use
 

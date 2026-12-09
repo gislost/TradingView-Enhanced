@@ -20,6 +20,8 @@
     "ext-bridge.js",
     "ext-background.js",
     "ext-anthropic.js",
-    "TVE Browser Extension.cmd"
+    "TVE Browser Extension.cmd",
+    "gt-api.js",
+    "gt-popup.js"
   ]
 }
