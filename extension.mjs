@@ -8,8 +8,9 @@
 // What the extension can do: run those page scripts on tradingview.com/chart pages, run the backgrounds,
 // color themes, ICT indicators and the panel (ntkeep.js, ninja.js, nttf.js, ntrisk.js, skin.js, colors.js, ntind.js, ntfav.js, panel.js) in NinjaTrader Web's TradingView chart
 // (web-trader.ninjatrader.com), and call the Claude API
-// (api.anthropic.com) from its background worker for Ask Claude. Nothing else: no other sites, no tabs,
-// history, cookies or downloads permissions, and nothing that places, changes or cancels orders.
+// (api.anthropic.com) from its background worker for Ask Claude. Its toolbar popup (gt-popup.js) logs
+// backtest trades to GrayTrading (trading.grayhub.dev) and, through activeTab, screenshots only the tab it
+// was opened on. Nothing else: no other sites, no tabs, history, cookies or downloads permissions.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,6 +48,7 @@ const COPY = {
   'skin.js': 'skin.js', 'colors.js': 'colors.js', 'panel.js': 'panel.js', 'ai.js': 'ai.js',
   'page.js': 'ext-page.js', 'bridge.js': 'ext-bridge.js', 'background.js': 'ext-background.js',
   'anthropic.js': 'ext-anthropic.js', 'claude-core.js': 'claude-core.js', 'ninja.js': 'ninja.js', 'ntind.js': 'ntind.js', 'ntfav.js': 'ntfav.js', 'nttf.js': 'nttf.js', 'ntrisk.js': 'ntrisk.js', 'ntkeep.js': 'ntkeep.js',
+  'gt-api.js': 'gt-api.js', 'gt-popup.js': 'gt-popup.js',
 };
 
 export function buildExtension({ themes, indicators, version }) {
@@ -62,8 +64,11 @@ export function buildExtension({ themes, indicators, version }) {
     version: `1.0.${Number(version) || 0}`,
     description: 'Chart skins, color themes, ICT drawing templates and indicators, and Ask Claude for TradingView charts. Chart backgrounds and color themes for NinjaTrader Web.',
     minimum_chrome_version: '119',
-    permissions: ['storage'],
-    host_permissions: ['https://api.anthropic.com/*'],
+    // activeTab: the toolbar popup screenshots the tab you opened it on, for the backtest trade.
+    permissions: ['storage', 'activeTab'],
+    // trading.grayhub.dev: the popup logs backtest trades to GrayTrading with your signed-in session there.
+    host_permissions: ['https://api.anthropic.com/*', 'https://trading.grayhub.dev/*'],
+    action: { default_title: 'Log a backtest trade to GrayTrading', default_popup: 'popup.html' },
     background: { service_worker: 'background.js', type: 'module' },
     content_scripts: [
       { matches: charts, js: ['data.js', 'page.js', 'skin.js', 'colors.js', 'panel.js', 'ai.js'], world: 'MAIN', run_at: 'document_idle' },
@@ -80,6 +85,7 @@ export function buildExtension({ themes, indicators, version }) {
     `if (location.protocol === 'blob:') window.__tvChartThemes = ${JSON.stringify(themes)};`,
     `window.__tvVersion = ${JSON.stringify(version)};`,
   ].join('\n') + '\n');
+  writeFileSync(join(EXT_DIR, 'popup.html'), '<!doctype html><html><head><meta charset="utf-8"><title>GrayTrading backtest</title></head><body><script type="module" src="gt-popup.js"></script></body></html>\n');
   for (const [to, from] of Object.entries(COPY)) writeFileSync(join(EXT_DIR, to), readFileSync(join(here, from)));
   return EXT_DIR;
 }
