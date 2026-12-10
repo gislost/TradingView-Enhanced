@@ -22,6 +22,8 @@
     "ext-anthropic.js",
     "TVE Browser Extension.cmd",
     "gt-api.js",
-    "gt-popup.js"
+    "gt-popup.js",
+    "gt-alltra.js",
+    "alltra-zoom.js"
   ]
 }

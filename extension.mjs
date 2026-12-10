@@ -10,7 +10,7 @@
 // (web-trader.ninjatrader.com), and call the Claude API
 // (api.anthropic.com) from its background worker for Ask Claude. Its toolbar popup (gt-popup.js) logs
 // backtest trades to GrayTrading (trading.grayhub.dev) and, through activeTab, screenshots only the tab it
-// was opened on. Nothing else: no other sites, no tabs, history, cookies or downloads permissions.
+// was opened on. On alltra.app (gt-alltra.js) it adds a button that sends the optimizer chart to GrayTrading. Nothing else: no other sites, no tabs, history, cookies or downloads permissions.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -48,7 +48,7 @@ const COPY = {
   'skin.js': 'skin.js', 'colors.js': 'colors.js', 'panel.js': 'panel.js', 'ai.js': 'ai.js',
   'page.js': 'ext-page.js', 'bridge.js': 'ext-bridge.js', 'background.js': 'ext-background.js',
   'anthropic.js': 'ext-anthropic.js', 'claude-core.js': 'claude-core.js', 'ninja.js': 'ninja.js', 'ntind.js': 'ntind.js', 'ntfav.js': 'ntfav.js', 'nttf.js': 'nttf.js', 'ntrisk.js': 'ntrisk.js', 'ntkeep.js': 'ntkeep.js',
-  'gt-api.js': 'gt-api.js', 'gt-popup.js': 'gt-popup.js',
+  'gt-api.js': 'gt-api.js', 'gt-popup.js': 'gt-popup.js', 'gt-alltra.js': 'gt-alltra.js', 'alltra-zoom.js': 'alltra-zoom.js',
 };
 
 export function buildExtension({ themes, indicators, version }) {
@@ -67,12 +67,15 @@ export function buildExtension({ themes, indicators, version }) {
     // activeTab: the toolbar popup screenshots the tab you opened it on, for the backtest trade.
     permissions: ['storage', 'activeTab'],
     // trading.grayhub.dev: the popup logs backtest trades to GrayTrading with your signed-in session there.
-    host_permissions: ['https://api.anthropic.com/*', 'https://trading.grayhub.dev/*'],
+    // alltra.app: the Send-to-backtest button on Alltra's optimizer, and screenshots of that tab.
+    host_permissions: ['https://api.anthropic.com/*', 'https://trading.grayhub.dev/*', 'https://alltra.app/*', 'https://*.alltra.app/*'],
     action: { default_title: 'Log a backtest trade to GrayTrading', default_popup: 'popup.html' },
     background: { service_worker: 'background.js', type: 'module' },
     content_scripts: [
       { matches: charts, js: ['data.js', 'page.js', 'skin.js', 'colors.js', 'panel.js', 'ai.js'], world: 'MAIN', run_at: 'document_idle' },
       { matches: charts, js: ['bridge.js'], run_at: 'document_idle' },
+      { matches: ['https://alltra.app/*', 'https://*.alltra.app/*'], js: ['gt-alltra.js'], run_at: 'document_idle' },
+      { matches: ['https://alltra.app/*', 'https://*.alltra.app/*'], js: ['alltra-zoom.js'], world: 'MAIN', run_at: 'document_start' },
       // Stay logged in (off unless switched on): must run before NinjaTrader's own scripts, in its top page only.
       { matches: ninja, js: ['ntkeep.js'], world: 'MAIN', run_at: 'document_start' },
       { matches: ninja, js: ['data-ninja.js', 'ninja.js', 'nttf.js', 'ntrisk.js', 'skin.js', 'colors.js', 'ntind.js', 'ntfav.js', 'panel.js'], world: 'MAIN', run_at: 'document_idle', all_frames: true, match_origin_as_fallback: true },

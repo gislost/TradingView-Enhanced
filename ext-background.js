@@ -3,6 +3,7 @@
 // never reaches the TradingView page. Read-only: Claude's only tool is web search, as in the launcher.
 import Anthropic from './anthropic.js';
 import { createClaude } from './claude-core.js';
+import { GT, listSessions, logTrade, updateTrade, uploadChart } from './gt-api.js';
 
 // The worker is stopped when idle, so chats are kept in session storage (cleared when the browser closes)
 // and follow-up questions still have the earlier answers.
@@ -32,4 +33,53 @@ chrome.runtime.onConnect.addListener(port => {
     await ready;
     handle(payload, obj => { try { port.postMessage(obj); } catch {} });
   });
+});
+
+// GrayTrading backtest logging for the Send button on alltra.app (gt-alltra.js). Only that site's content
+// script may ask; the requests use your own signed-in session at trading.grayhub.dev.
+const ALLTRA = /^https:\/\/([\w-]+\.)*alltra\.app$/;
+async function gtHandle(m, sender) {
+  switch (m.type) {
+    case 'gt-sessions':
+      return { sessions: (await listSessions()).map(b => ({ id: b.id, name: b.name, instrument: b.instrument || '' })) };
+    case 'gt-create': {
+      const res = await fetch(`${GT}/api/backtests`, {
+        method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: String(m.name || 'Alltra session').slice(0, 80), instrument: String(m.instrument || '').slice(0, 30), notes: String(m.notes || '').slice(0, 4000), win_r: 2, is_public: false }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw Object.assign(new Error(data.error || `GrayTrading said ${res.status}`), { status: res.status });
+      await chrome.storage.local.set({ gtSession: data.backtest.id });
+      return { session: data.backtest, url: `${GT}/backtests/${data.backtest.id}` };
+    }
+    case 'gt-log': {
+      const shots = (m.shots || []).filter(s => typeof s === 'string' && s.startsWith('data:image/')).slice(0, 4);
+      const out = await logTrade(+m.session, m.trade || {}, shots);
+      return { ok: true, id: out?.trade?.id || null, url: `${GT}/backtests/${+m.session}` };
+    }
+    case 'gt-update':
+      await updateTrade(+m.id, m.trade || {});
+      return { ok: true };
+    case 'gt-chart': {
+      // A candle window read from Alltra's chart data, with the trade's entry, exit and stop as marks.
+      const c = m.chart || {};
+      const chart = await uploadChart({
+        interval: c.interval, symbol: c.symbol, instrument: c.instrument, date: c.date, source: 'Alltra',
+        candles: c.candles, marks: c.marks, entry_price: c.entry, exit_price: c.exit, direction: c.direction,
+      });
+      return { chart };
+    }
+    case 'gt-capture':
+      try {
+        return { url: await chrome.tabs.captureVisibleTab(sender.tab.windowId, { format: 'png' }) };
+      } catch {
+        throw new Error("Couldn't screenshot this tab. Open the extension's toolbar popup to log the trade with a screenshot.");
+      }
+  }
+  throw new Error('Unknown request');
+}
+chrome.runtime.onMessage.addListener((m, sender, reply) => {
+  if (!String(m?.type).startsWith('gt-') || sender.id !== chrome.runtime.id || !ALLTRA.test(sender.origin || '')) return;
+  gtHandle(m, sender).then(reply, e => reply({ error: e.message || String(e), status: e.status || 0 }));
+  return true;
 });

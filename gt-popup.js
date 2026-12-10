@@ -235,11 +235,16 @@ document.addEventListener('paste', e => {
   rd.readAsDataURL(file);
 });
 
-// Chart details from the page, when the extension knows how to read that site (gt-page.js).
+// Chart details from the page, when the extension knows how to read that site (gt-alltra.js on alltra.app).
 async function readPage(tab) {
   try {
     const d = await chrome.tabs.sendMessage(tab.id, { type: 'gt-read' });
     if (!d) return;
+    // The GrayTrading session this page is linked to (an Alltra optimizer session).
+    if (d.session && d.session !== state.session?.id && state.sessions.some(b => b.id === d.session)) {
+      $('#session').value = d.session;
+      await chooseSession(d.session);
+    }
     if (d.direction) setDir(d.direction);
     for (const k of ['entry', 'stop', 'exit']) if (d[k] != null) { $('#' + k).value = d[k]; $('#prices').open = true; }
     if (d.date) $('#date').value = d.date;
