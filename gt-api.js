@@ -20,6 +20,14 @@ async function call(path, opts = {}) {
 export const listSessions = async () => (await call('/api/backtests')).backtests || [];
 export const getSession = id => call(`/api/backtests/${+id}`);
 
+// Stores a candle window as a GrayTrading chart (POST /api/charts/upload). Returns { key, bars, ... }.
+export async function uploadChart(c) {
+  const data = await call('/api/charts/upload', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(c),
+  });
+  return data.chart;
+}
+
 // Last session used, kept in the extension's storage.
 export const lastSession = async () => (await chrome.storage.local.get('gtSession')).gtSession || null;
 export const rememberSession = id => chrome.storage.local.set({ gtSession: +id });
@@ -69,10 +77,8 @@ export const today = () => {
 };
 
 // Uploads the screenshots (data: URLs or Blobs, at most 4), then adds the trade. Returns { trade, session }.
-export async function logTrade(sessionId, t, shots = []) {
-  const ids = [];
-  for (const s of shots.slice(0, 4)) ids.push((await uploadImage(s)).id);
-  const body = {
+// The fields GrayTrading keeps on a backtest trade, cleaned up.
+const tradeBody = t => ({
     date: /^\d{4}-\d{2}-\d{2}$/.test(t.date || '') ? t.date : today(),
     direction: t.direction === 'short' ? 'short' : 'long',
     r: Math.round(+t.r * 100) / 100,
@@ -80,13 +86,23 @@ export async function logTrade(sessionId, t, shots = []) {
     tags: (t.tags || []).map(x => String(x).trim()).filter(Boolean).slice(0, 12),
     note: String(t.note || '').slice(0, 2000),
     entry: num(t.entry), stop: num(t.stop), exit: num(t.exit),
-    images: ids,
-  };
+});
+
+export async function logTrade(sessionId, t, shots = []) {
+  const ids = [];
+  for (const s of shots.slice(0, 4)) ids.push((await uploadImage(s)).id);
+  const body = { ...tradeBody(t), images: ids };
+  if (typeof t.chart === 'string' && /^[0-9a-f]{32}$/.test(t.chart)) body.chart = t.chart;
   const data = await call(`/api/backtests/${+sessionId}/trades`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
   });
   await rememberSession(sessionId);
   return data;
+}
+
+// Change a logged trade (all its fields are sent again; its screenshots and chart stay as they are).
+export async function updateTrade(id, t) {
+  return call(`/api/bt-trades/${+id}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(tradeBody(t)) });
 }
 
 // R from prices when the page gives entry/stop/exit but no R.
