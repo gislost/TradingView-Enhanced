@@ -1,5 +1,5 @@
 {
-  "version": 28,
+  "version": 29,
   "files": [
     "launch.mjs",
     "update.mjs",
@@ -23,6 +23,7 @@
     "TVE Browser Extension.cmd",
     "gt-api.js",
     "gt-popup.js",
+    "gt-options.js",
     "gt-alltra.js",
     "alltra-zoom.js"
   ]

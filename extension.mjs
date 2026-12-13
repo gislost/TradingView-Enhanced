@@ -9,8 +9,11 @@
 // color themes, ICT indicators and the panel (ntkeep.js, ninja.js, nttf.js, ntrisk.js, skin.js, colors.js, ntind.js, ntfav.js, panel.js) in NinjaTrader Web's TradingView chart
 // (web-trader.ninjatrader.com), and call the Claude API
 // (api.anthropic.com) from its background worker for Ask Claude. Its toolbar popup (gt-popup.js) logs
-// backtest trades to GrayTrading (trading.grayhub.dev) and, through activeTab, screenshots only the tab it
-// was opened on. On alltra.app (gt-alltra.js) it adds a button that sends the optimizer chart to GrayTrading. Nothing else: no other sites, no tabs, history, cookies or downloads permissions.
+// backtest trades to a GrayTrading server and, through activeTab, screenshots only the tab it was opened on.
+// On alltra.app (gt-alltra.js) it adds a button that sends the optimizer chart to that server. The server
+// has no built-in address: you type it in the popup or on the settings page (gt-options.js), and only then
+// does the browser ask to let the extension reach that one site. Nothing else: no other sites, no tabs,
+// history, cookies or downloads permissions.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -48,7 +51,7 @@ const COPY = {
   'skin.js': 'skin.js', 'colors.js': 'colors.js', 'panel.js': 'panel.js', 'ai.js': 'ai.js',
   'page.js': 'ext-page.js', 'bridge.js': 'ext-bridge.js', 'background.js': 'ext-background.js',
   'anthropic.js': 'ext-anthropic.js', 'claude-core.js': 'claude-core.js', 'ninja.js': 'ninja.js', 'ntind.js': 'ntind.js', 'ntfav.js': 'ntfav.js', 'nttf.js': 'nttf.js', 'ntrisk.js': 'ntrisk.js', 'ntkeep.js': 'ntkeep.js',
-  'gt-api.js': 'gt-api.js', 'gt-popup.js': 'gt-popup.js', 'gt-alltra.js': 'gt-alltra.js', 'alltra-zoom.js': 'alltra-zoom.js',
+  'gt-api.js': 'gt-api.js', 'gt-popup.js': 'gt-popup.js', 'gt-options.js': 'gt-options.js', 'gt-alltra.js': 'gt-alltra.js', 'alltra-zoom.js': 'alltra-zoom.js',
 };
 
 export function buildExtension({ themes, indicators, version }) {
@@ -66,10 +69,13 @@ export function buildExtension({ themes, indicators, version }) {
     minimum_chrome_version: '119',
     // activeTab: the toolbar popup screenshots the tab you opened it on, for the backtest trade.
     permissions: ['storage', 'activeTab'],
-    // trading.grayhub.dev: the popup logs backtest trades to GrayTrading with your signed-in session there.
     // alltra.app: the Send-to-backtest button on Alltra's optimizer, and screenshots of that tab.
-    host_permissions: ['https://api.anthropic.com/*', 'https://trading.grayhub.dev/*', 'https://alltra.app/*', 'https://*.alltra.app/*'],
+    host_permissions: ['https://api.anthropic.com/*', 'https://alltra.app/*', 'https://*.alltra.app/*'],
+    // Your GrayTrading server: none is granted at install. When you save its address, the extension asks
+    // for that one site (chrome.permissions.request), and gives it up again when you change or remove it.
+    optional_host_permissions: ['https://*/*', 'http://*/*'],
     action: { default_title: 'Log a backtest trade to GrayTrading', default_popup: 'popup.html' },
+    options_ui: { page: 'options.html', open_in_tab: true },
     background: { service_worker: 'background.js', type: 'module' },
     content_scripts: [
       { matches: charts, js: ['data.js', 'page.js', 'skin.js', 'colors.js', 'panel.js', 'ai.js'], world: 'MAIN', run_at: 'document_idle' },
@@ -89,6 +95,7 @@ export function buildExtension({ themes, indicators, version }) {
     `window.__tvVersion = ${JSON.stringify(version)};`,
   ].join('\n') + '\n');
   writeFileSync(join(EXT_DIR, 'popup.html'), '<!doctype html><html><head><meta charset="utf-8"><title>GrayTrading backtest</title></head><body><script type="module" src="gt-popup.js"></script></body></html>\n');
+  writeFileSync(join(EXT_DIR, 'options.html'), '<!doctype html><html data-page="options"><head><meta charset="utf-8"><title>TradingView Enhanced settings</title></head><body><script type="module" src="gt-options.js"></script></body></html>\n');
   for (const [to, from] of Object.entries(COPY)) writeFileSync(join(EXT_DIR, to), readFileSync(join(here, from)));
   return EXT_DIR;
 }

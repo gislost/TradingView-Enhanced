@@ -2,17 +2,27 @@
 // pages that records the trades you took there (entry, stop, exit, R and a candle chart, read from Alltra's
 // own data) or sends the chart as a screenshot into a GrayTrading backtest session, and, the first time you open an Alltra optimizer session, offers to create a matching
 // GrayTrading session and link the two. All GrayTrading calls go through the background worker
-// (ext-background.js, gt-api.js), which uses your own signed-in session at trading.grayhub.dev.
+// (ext-background.js, gt-api.js), which sends them to the server address you set in the extension's
+// settings, with your own signed-in session there. With no address set, nothing is sent and the card says so.
 (() => {
   if (window.top !== window || window.__gtAlltra) return;
   window.__gtAlltra = true;
 
   const send = msg => chrome.runtime.sendMessage(msg).then(r => {
-    if (r?.error) throw Object.assign(new Error(r.error), { status: r.status });
+    if (r?.error) throw Object.assign(new Error(r.error), { status: r.status, code: r.code });
     return r;
   });
   const get = async k => (await chrome.storage.local.get(k))[k];
   const set = (k, v) => chrome.storage.local.set({ [k]: v });
+
+  // The server address (set on the extension's settings page), kept current for links and messages.
+  let srv = null;
+  get('gtServer').then(v => { srv = v || null; });
+  chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && c.gtServer) srv = c.gtServer.newValue || null; });
+  const srvHost = () => { try { return new URL(srv).host; } catch { return 'your server'; } };
+  const openSettings = text => h('a', { href: '#', textContent: text, onclick: ev => { ev.preventDefault(); send({ type: 'gt-options' }).catch(() => {}); } });
+  // Errors that mean the address isn't set, or the browser hasn't allowed access to it.
+  const setupErr = e => e?.code === 'no-server' || e?.code === 'no-access';
 
   // The Alltra session the page is on. Every session opens at the same address (/optimizer/sessions/studio),
   // so the session is read from what Alltra keeps in this site's localStorage: `optimizer:current-session`
@@ -191,7 +201,9 @@
   function signInMsg(el, e) {
     el.className = 'gt-msg err';
     el.replaceChildren();
-    if (e.status === 401) el.append('Sign in to GrayTrading first: ', h('a', { href: 'https://trading.grayhub.dev/', target: '_blank', textContent: 'open trading.grayhub.dev' }), ', then try again.');
+    if (e.code === 'no-server') el.append('Set your GrayTrading server address first: ', openSettings('open the settings'), ', then try again.');
+    else if (e.code === 'no-access') el.append(`Let the extension reach ${srvHost()} first: `, openSettings('open the settings'), ' and press Allow access.');
+    else if (e.status === 401 && srv) el.append(`Sign in to ${srvHost()} first: `, h('a', { href: `${srv}/`, target: '_blank', textContent: `open ${srvHost()}` }), ', then try again.');
     else el.textContent = e.message;
   }
 
@@ -329,23 +341,39 @@
       pick, msg,
       aId ? h('div', { className: 'gt-small' }, never) : null);
     root.append(card);
+    const thisCard = card;
+    let busy = false;
     const dismiss = async () => { if (aId) await set('gtAlltraAsked', { ...((await get('gtAlltraAsked')) || {}), [aId]: true }); ui.close(); };
     later.onclick = () => { asked.add(aId); ui.close(); };
     never.onclick = ev => { ev.preventDefault(); dismiss(); };
     create.onclick = async () => {
-      create.disabled = true; msg.className = 'gt-msg'; msg.textContent = 'Creating…';
+      busy = true; create.disabled = true; msg.className = 'gt-msg'; msg.textContent = 'Creating…';
       try {
         const out = await send({ type: 'gt-create', name: name.value.trim() || 'Alltra session', instrument: inst.value.trim(),
           notes: aId ? `Alltra optimizer session "${sessionName()}" (${aId})` : '' });
         if (aId) await set('gtAlltraLinks', { ...((await get('gtAlltraLinks')) || {}), [aId]: out.session.id });
         await dismiss();
         flash(`Created "${out.session.name}" on GrayTrading and linked it.`, out.url);
-      } catch (e) { create.disabled = false; signInMsg(msg, e); }
+      } catch (e) { create.disabled = false; signInMsg(msg, e); } finally { busy = false; }
     };
-    // Link one you already have instead.
-    try {
-      const { sel, list } = await sessionsSelect(null);
-      if (list.length) {
+    // With no server address there's nowhere to create it yet: say so and link to the settings. The card
+    // checks again when the address is saved and when you come back to this tab (after allowing access).
+    async function fill() {
+      if (card !== thisCard) { if (linkWatch === fill) linkWatch = null; return; }
+      if (busy) return;
+      pick.replaceChildren();
+      msg.className = 'gt-msg';
+      msg.replaceChildren();
+      if (!(await get('gtServer'))) {
+        create.disabled = true;
+        msg.append('No GrayTrading server address is set yet. ', openSettings('Add it in the settings'), ', then come back here to create the session.');
+        return;
+      }
+      create.disabled = false;
+      // Link one you already have instead.
+      try {
+        const { sel, list } = await sessionsSelect(null);
+        if (card !== thisCard || !list.length) return;
         sel.prepend(h('option', { value: '', textContent: 'Or link an existing session…', selected: true }));
         sel.onchange = async () => {
           if (!sel.value) return;
@@ -353,15 +381,22 @@
           await dismiss();
           flash(`Linked to "${sel.selectedOptions[0].textContent}".`);
         };
-        pick.append(sel);
-      }
-    } catch (e) { if (e.status === 401) signInMsg(msg, e); }
+        pick.replaceChildren(sel);
+      } catch (e) { if (e.status === 401 || setupErr(e)) signInMsg(msg, e); }
+    }
+    linkWatch = fill;
+    await fill();
   }
+  // The open link card's refresh (see fill above), run when the address changes or the tab is shown again.
+  let linkWatch = null;
+  chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && c.gtServer) linkWatch?.(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) linkWatch?.(); });
 
-  function flash(text, url) {
+  function flash(text, url, extra = null) {
     ui.close();
     card = h('div', { className: 'gt-card' }, h('button', { className: 'gt-x', textContent: '✕', onclick: ui.close }),
-      h('div', { className: 'gt-msg ok' }, text, url ? ' ' : null, url ? h('a', { href: url, target: '_blank', textContent: 'Open ↗' }) : null));
+      h('div', { className: 'gt-msg ok' }, text, url ? ' ' : null, url ? h('a', { href: url, target: '_blank', textContent: 'Open ↗' }) : null,
+        extra ? ' ' : null, extra));
     root.append(card);
     setTimeout(() => { if (card && card.textContent.includes(text)) ui.close(); }, 5000);
   }
@@ -399,11 +434,11 @@
   // Alltra adds a trade to its ledger when the position closes (open positions aren't stored anywhere
   // the page can read), so that is when it goes. Only trades closed after auto-send first saw the session
   // count (gtAlltraSince), so switching it on doesn't send a session's old trades. Off: alltraAuto = false.
-  let autoBusy = false;
+  let autoBusy = false, setupWarned = false;
   const journalQueue = [];
   async function autoSend() {
     const aId = alltraSession();
-    if (autoBusy || !aId || (await get('alltraAuto')) === false) return;
+    if (autoBusy || !aId || !srv || (await get('alltraAuto')) === false) return;
     const session = ((await get('gtAlltraLinks')) || {})[aId];
     if (!session) return; // not linked yet: the create prompt asks first
     const since = (await get('gtAlltraSince')) || {};
@@ -421,7 +456,12 @@
           const out = await recordTrade(tr, session, { setup: form.setup || '', tags: form.tags || [] });
           journalQueue.push({ tr, ...out });
         } catch (e) {
-          if (e.status === 401) { flash('Sign in to trading.grayhub.dev so trades can be sent.', 'https://trading.grayhub.dev/'); break; }
+          // Not set up, or signed out: stop here and try again later; these trades aren't marked as failed.
+          if (setupErr(e)) {
+            if (!setupWarned) { setupWarned = true; flash(`Trades can't be sent yet: ${e.message}`, null, openSettings('Open the settings')); }
+            break;
+          }
+          if (e.status === 401) { flash(`Sign in to ${srvHost()} so trades can be sent.`, `${srv}/`); break; }
           // Don't retry a trade GrayTrading refused (e.g. the session is full) every second.
           await set('gtAlltraDone', { ...((await get('gtAlltraDone')) || {}), [tr.key]: 'failed' });
           flash(`Couldn't send the ${tradeLabel(tr)} trade: ${e.message}`);
@@ -502,6 +542,7 @@
     if (!onOptimizer()) { ui.close(); root.remove(); railBtn.remove(); return; }
     mount();
     if (!aId || asked.has(aId)) return;
+    // Offered even with no server address set: the card then says so and links to the settings.
     asked.add(aId);
     const [links, never] = [(await get('gtAlltraLinks')) || {}, (await get('gtAlltraAsked')) || {}];
     if (links[aId] || never[aId]) return;

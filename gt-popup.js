@@ -2,8 +2,10 @@
 // pick the session (the last one is remembered), set direction, strategy, tags, note and date, then
 // Win / Loss / BE (or a custom R). A screenshot of the current tab is attached when the popup opens;
 // Ctrl+V adds a pasted image. If the tab has a chart the extension can read (see gt-page.js), its
-// direction, prices and R are filled in.
-import { GT, listSessions, getSession, lastSession, rememberSession, logTrade, today, rFromPrices } from './gt-api.js';
+// direction, prices and R are filled in. Trades go to the server address you set here or on the settings
+// page (gt-options.js); until one is set, the popup asks for it and sends nothing.
+import { getServer, serverHost, allowAccess, NO_SERVER, NO_ACCESS, listSessions, getSession, lastSession, rememberSession, logTrade, today, rFromPrices } from './gt-api.js';
+import { serverForm } from './gt-options.js';
 
 const CSS = `
 :root { color-scheme: dark; --bg:#131722; --card:#1e222d; --line:#2a2e39; --text:#d1d4dc; --muted:#868b98; --acc:#2962ff;
@@ -52,20 +54,45 @@ kbd { font: 10px ui-monospace, monospace; opacity:.7; }
 .status.ok { color: var(--win); } .status.err { color: var(--loss); }
 .page { font-size: 11px; color: var(--muted); background: var(--card); border-radius: 6px; padding: 5px 8px; }
 .gate { padding: 18px 12px; text-align:center; display:grid; gap: 10px; }
-.gate .btn { background: var(--acc); color:#fff; border-radius:6px; padding:8px; }
+.gate .btn { background: var(--acc); color:#fff; border-radius:6px; padding:8px; border:0; font: inherit; cursor:pointer; }
+.gate .sub { font-size: 12px; }
+.srvline { font-size: 11px; color: var(--muted); display:flex; gap:6px; }
+.srvline span { flex:1; overflow:hidden; text-overflow: ellipsis; white-space: nowrap; }
 `;
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const fmtR = r => `${r > 0 ? '+' : ''}${Math.round(r * 100) / 100}R`;
 
-const state = { sessions: [], session: null, shots: [], dir: 'long', tags: [], winR: {}, busy: false, recentTags: [] };
+const state = { server: null, sessions: [], session: null, shots: [], dir: 'long', tags: [], winR: {}, busy: false, recentTags: [] };
 
 document.head.insertAdjacentHTML('beforeend', `<style>${CSS}</style>`);
 
-function gate(msg, link = true) {
+// A message instead of the form. `link` adds a button that opens the server; a "Change server address"
+// link is there whenever an address is set.
+function gate(msg, link = false) {
+  const srv = state.server;
   document.body.innerHTML = `<div class="gate"><b>GrayTrading backtests</b><div>${esc(msg)}</div>
-    ${link ? `<a class="btn" href="${GT}/" target="_blank">Open trading.grayhub.dev</a>` : ''}</div>`;
+    ${link && srv ? `<a class="btn" href="${esc(srv)}/" target="_blank">Open ${esc(serverHost(srv))}</a>` : ''}
+    ${srv ? '<a href="#" class="sub" id="change">Change server address</a>' : ''}</div>`;
+  $('#change')?.addEventListener('click', e => { e.preventDefault(); askServer(true); });
+}
+
+// The server address form: before the first use, or to change it.
+async function askServer(canCancel = false) {
+  const form = await serverForm({ onDone: s => { if (s) start(); }, onCancel: canCancel ? () => start() : null });
+  document.body.innerHTML = `<div class="gate"><b>GrayTrading backtests</b>
+    <div>${state.server ? 'Where should backtest trades go?' : 'Set your server address to log backtest trades.'}</div></div>`;
+  document.querySelector('.gate').append(form);
+  $('#srv-input').focus();
+}
+
+// The browser hasn't allowed access to the saved server yet (refused, or the prompt was closed).
+function askAccess() {
+  gate(`Let the extension reach ${serverHost(state.server)} so it can send your backtest trades there.`);
+  const btn = Object.assign(document.createElement('button'), { className: 'btn', textContent: `Allow access to ${serverHost(state.server)}` });
+  btn.onclick = async () => { if (await allowAccess(state.server)) start(); };
+  document.querySelector('.gate > div').after(btn);
 }
 
 function render() {
@@ -94,11 +121,13 @@ function render() {
     </div>
     <div class="custom"><input id="customr" inputmode="decimal" placeholder="Custom R, e.g. 1.5 or -0.5" /><button type="button" id="logcustom">Log</button></div>
     <div class="status" id="status"></div>
+    <div class="srvline"><span title="${esc(state.server)}">Server: ${esc(serverHost(state.server))}</span><a href="#" id="change">Change</a></div>
   </main>`;
   $('#session').value = state.session?.id;
   $('#date').value = today();
   $('#session').onchange = () => chooseSession(+$('#session').value);
-  $('#open').onclick = e => { e.preventDefault(); chrome.tabs.create({ url: `${GT}/backtests/${state.session?.id || ''}` }); };
+  $('#open').onclick = e => { e.preventDefault(); chrome.tabs.create({ url: `${state.server}/backtests/${state.session?.id || ''}` }); };
+  $('#change').onclick = e => { e.preventDefault(); askServer(true); };
   document.querySelectorAll('.seg button').forEach(b => b.onclick = () => setDir(b.dataset.dir));
   document.querySelectorAll('.res button').forEach(b => b.onclick = e => { if (e.target.id !== 'winr') logResult(b.dataset.res); });
   $('#winr').onclick = e => e.stopPropagation();
@@ -255,19 +284,22 @@ async function readPage(tab) {
   } catch {}
 }
 
-(async () => {
+let tab = null;
+// Loads the sessions from the server and shows the form, or says what's missing first: the server
+// address, the browser's access to it, or your sign-in there. Runs again after the address changes.
+async function start() {
+  state.server = await getServer();
+  if (!state.server) return askServer();
   document.body.innerHTML = '<div class="gate">Loading your backtests…</div>';
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  // Screenshot first, while the tab is exactly as you left it.
-  if (tab && !/^(chrome|edge|brave|about|chrome-extension):/.test(tab.url || '')) {
-    try { state.shots.push({ url: await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' }) }); } catch {}
-  }
   try {
     state.sessions = await listSessions();
   } catch (e) {
-    return gate(e.status === 401 ? 'Sign in to GrayTrading in this browser, then open this again.' : e.message, e.status !== 0);
+    if (e.code === NO_SERVER) return askServer();
+    if (e.code === NO_ACCESS) return askAccess();
+    if (e.status === 401) return gate(`Sign in to ${serverHost(state.server)} in this browser, then open this again.`, true);
+    return gate(e.message, e.status !== 0);
   }
-  if (!state.sessions.length) return gate('No backtest sessions yet. Make one under Backtests in GrayTrading, then open this again.');
+  if (!state.sessions.length) return gate('No backtest sessions yet. Make one under Backtests in GrayTrading, then open this again.', true);
   const { gtForm = {} } = await chrome.storage.local.get('gtForm');
   state.dir = gtForm.dir || 'long';
   state.tags = gtForm.tags || [];
@@ -280,4 +312,13 @@ async function readPage(tab) {
   drawChips();
   await chooseSession(state.session.id);
   if (tab) await readPage(tab);
+}
+
+(async () => {
+  [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  // Screenshot first, while the tab is exactly as you left it.
+  if (tab && !/^(chrome|edge|brave|about|chrome-extension):/.test(tab.url || '')) {
+    try { state.shots.push({ url: await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' }) }); } catch {}
+  }
+  await start();
 })();
