@@ -1,7 +1,7 @@
-// Browser extension, content script on alltra.app. Adds a "GrayTrading" button to Alltra's optimizer
+// Browser extension, content script on alltra.app. Adds a "Journal" button to Alltra's optimizer
 // pages that records the trades you took there (entry, stop, exit, R and a candle chart, read from Alltra's
-// own data) or sends the chart as a screenshot into a GrayTrading backtest session, and, the first time you open an Alltra optimizer session, offers to create a matching
-// GrayTrading session and link the two. All GrayTrading calls go through the background worker
+// own data) or sends the chart as a screenshot into a backtest journal session, and, the first time you open an Alltra optimizer session, offers to create a matching
+// journal session and link the two. All journal calls go through the background worker
 // (ext-background.js, gt-api.js), which sends them to the server address you set in the extension's
 // settings, with your own signed-in session there. With no address set, nothing is sent and the card says so.
 (() => {
@@ -54,10 +54,10 @@
   };
   // New York date of a time, as YYYY-MM-DD.
   // Alltra's times are New York wall-clock time written as if it were UTC (09:30 open = 09:30Z), and so are
-  // GrayTrading's charts, so they're read back in UTC: no time-zone shift.
+  // the journal's charts, so they're read back in UTC: no time-zone shift.
   const nyDate = sec => new Date(sec * 1000).toLocaleDateString('en-CA', { timeZone: 'UTC' });
   const nyTime = sec => new Date(sec * 1000).toLocaleString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-  // ...but GrayTrading's charts store real UTC and show it in New York time, so the chart gets real UTC.
+  // ...but the journal's charts store real UTC and show it in New York time, so the chart gets real UTC.
   const nyFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hourCycle: 'h23',
     year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' });
   const nyOff = t => { const p = Object.fromEntries(nyFmt.formatToParts(new Date(t * 1000)).map(x => [x.type, +x.value]));
@@ -94,7 +94,7 @@
     return { t, o, h: hi, l: lo, c, v };
   }
 
-  // Uploads the trade's candles and marks as a GrayTrading chart; returns its key.
+  // Uploads the trade's candles and marks as a journal chart; returns its key.
   async function tradeChart(tr) {
     const symbol = tr.symbol || guessInstrument();
     const k = await candles(symbol, tr.entryTime - BEFORE, tr.exitTime + AFTER);
@@ -188,7 +188,7 @@
     return e;
   };
   const root = h('div', { id: 'gt-root' });
-  const fab = h('button', { id: 'gt-fab', title: 'Send this chart as a trade to your GrayTrading backtest session' }, h('b', { textContent: '◆' }), 'GrayTrading');
+  const fab = h('button', { id: 'gt-fab', title: 'Send this chart as a trade to your backtest journal session' }, h('b', { textContent: '◆' }), 'Journal');
   root.append(h('style', { textContent: css }), fab);
   let card = null;
   const ui = {
@@ -201,7 +201,7 @@
   function signInMsg(el, e) {
     el.className = 'gt-msg err';
     el.replaceChildren();
-    if (e.code === 'no-server') el.append('Set your GrayTrading server address first: ', openSettings('open the settings'), ', then try again.');
+    if (e.code === 'no-server') el.append('Set your journal server address first: ', openSettings('open the settings'), ', then try again.');
     else if (e.code === 'no-access') el.append(`Let the extension reach ${srvHost()} first: `, openSettings('open the settings'), ' and press Allow access.');
     else if (e.status === 401 && srv) el.append(`Sign in to ${srvHost()} first: `, h('a', { href: `${srv}/`, target: '_blank', textContent: `open ${srvHost()}` }), ', then try again.');
     else el.textContent = e.message;
@@ -219,7 +219,7 @@
     if (card?.dataset.kind === 'send') return ui.close();
     ui.close();
     const msg = h('div', { className: 'gt-msg', textContent: 'Loading your sessions…' });
-    card = h('div', { className: 'gt-card' }, h('button', { className: 'gt-x', textContent: '✕', onclick: ui.close }), h('h4', { textContent: 'Send to GrayTrading backtest' }), msg, autoRow(), zoomRow());
+    card = h('div', { className: 'gt-card' }, h('button', { className: 'gt-x', textContent: '✕', onclick: ui.close }), h('h4', { textContent: 'Send to your backtest journal' }), msg, autoRow(), zoomRow());
     card.dataset.kind = 'send';
     root.append(card);
     const aId = alltraSession();
@@ -320,7 +320,7 @@
     ), msg);
   }
 
-  // The link card: create a matching GrayTrading session, or link one you already have.
+  // The link card: create a matching journal session, or link one you already have.
   async function openLink(manual = false) {
     const aId = alltraSession();
     if (!aId && !manual) return;
@@ -328,13 +328,13 @@
     const msg = h('div', { className: 'gt-msg' });
     const name = h('input', { value: sessionName(), maxLength: 80, placeholder: 'Session name' });
     const inst = h('input', { value: guessInstrument(), maxLength: 30, placeholder: 'Instrument', style: 'flex:0 0 90px' });
-    const create = h('button', { className: 'gt-btn gt-pri gt-grow', textContent: 'Create on GrayTrading' });
+    const create = h('button', { className: 'gt-btn gt-pri gt-grow', textContent: 'Create in my journal' });
     const later = h('button', { className: 'gt-btn', textContent: 'Not now' });
     const never = h('a', { href: '#', textContent: "Don't ask for this session" });
     const pick = h('div', { className: 'gt-row' });
     card = h('div', { className: 'gt-card' },
       h('button', { className: 'gt-x', textContent: '✕', onclick: () => { ui.close(); } }),
-      h('h4', { textContent: 'Create a matching GrayTrading session?' }),
+      h('h4', { textContent: 'Create a matching journal session?' }),
       h('div', { className: 'gt-small', textContent: 'Trades you send from this Alltra session will go into it.' }),
       h('div', { className: 'gt-row' }, name, inst),
       h('div', { className: 'gt-row' }, create, later),
@@ -353,7 +353,7 @@
           notes: aId ? `Alltra optimizer session "${sessionName()}" (${aId})` : '' });
         if (aId) await set('gtAlltraLinks', { ...((await get('gtAlltraLinks')) || {}), [aId]: out.session.id });
         await dismiss();
-        flash(`Created "${out.session.name}" on GrayTrading and linked it.`, out.url);
+        flash(`Created "${out.session.name}" in your journal and linked it.`, out.url);
       } catch (e) { create.disabled = false; signInMsg(msg, e); } finally { busy = false; }
     };
     // With no server address there's nowhere to create it yet: say so and link to the settings. The card
@@ -366,7 +366,7 @@
       msg.replaceChildren();
       if (!(await get('gtServer'))) {
         create.disabled = true;
-        msg.append('No GrayTrading server address is set yet. ', openSettings('Add it in the settings'), ', then come back here to create the session.');
+        msg.append('No journal server address is set yet. ', openSettings('Add it in the settings'), ', then come back here to create the session.');
         return;
       }
       create.disabled = false;
@@ -411,7 +411,7 @@
     return h('label', { className: 'gt-row gt-small', title: 'Scrolling over the chart zooms from its right edge, like TradingView, instead of around the mouse' }, box, 'TradingView-style scroll zoom');
   };
 
-  // Log one Alltra trade into a GrayTrading session: prices, R, its 1-minute candle chart and (optionally)
+  // Log one Alltra trade into a journal session: prices, R, its 1-minute candle chart and (optionally)
   // a screenshot. Remembered in gtAlltraDone so it isn't sent twice. Returns { id, r, url }.
   async function recordTrade(tr, session, { setup = '', tags = [], note = '', shot = true, say = () => {} } = {}) {
     const r = tradeR(tr);
@@ -430,7 +430,7 @@
     return { id: out.id, r, url: out.url, trade };
   }
 
-  // ---- auto-send: each trade is sent to the linked GrayTrading session when it closes ----
+  // ---- auto-send: each trade is sent to the linked journal session when it closes ----
   // Alltra adds a trade to its ledger when the position closes (open positions aren't stored anywhere
   // the page can read), so that is when it goes. Only trades closed after auto-send first saw the session
   // count (gtAlltraSince), so switching it on doesn't send a session's old trades. Off: alltraAuto = false.
@@ -462,7 +462,7 @@
             break;
           }
           if (e.status === 401) { flash(`Sign in to ${srvHost()} so trades can be sent.`, `${srv}/`); break; }
-          // Don't retry a trade GrayTrading refused (e.g. the session is full) every second.
+          // Don't retry a trade the journal refused (e.g. the session is full) every second.
           await set('gtAlltraDone', { ...((await get('gtAlltraDone')) || {}), [tr.key]: 'failed' });
           flash(`Couldn't send the ${tradeLabel(tr)} trade: ${e.message}`);
         }
@@ -472,7 +472,7 @@
     nextJournal();
   }
 
-  // ---- journal prompt after a trade is sent: the note goes on the GrayTrading trade ----
+  // ---- journal prompt after a trade is sent: the note goes on the journal trade ----
   function nextJournal() {
     if (card || !journalQueue.length) return;
     const j = journalQueue.shift();
@@ -483,7 +483,7 @@
     const saveBtn = h('button', { className: 'gt-btn gt-pri gt-grow', textContent: 'Save to journal' });
     const close = () => { ui.close(); setTimeout(nextJournal, 300); };
     saveBtn.onclick = async () => {
-      if (!j.id) { msg.className = 'gt-msg err'; msg.textContent = 'GrayTrading did not say which trade this is. Add the note there.'; return; }
+      if (!j.id) { msg.className = 'gt-msg err'; msg.textContent = 'Your journal did not say which trade this is. Add the note there.'; return; }
       saveBtn.disabled = true; msg.className = 'gt-msg'; msg.textContent = 'Saving…';
       try {
         const s = setupIn.value.trim();
@@ -496,7 +496,7 @@
     ui.close();
     card = h('div', { className: 'gt-card' }, h('button', { className: 'gt-x', textContent: '✕', onclick: close }),
       h('h4', { textContent: `${j.r > 0 ? 'Win' : j.r < 0 ? 'Loss' : 'Break-even'}: ${tradeLabel(j.tr)}` }),
-      h('div', { className: 'gt-small' }, 'Sent to GrayTrading with its chart. ', h('a', { href: j.url, target: '_blank', textContent: 'Open ↗' }), ' Write about it while it\'s fresh:'),
+      h('div', { className: 'gt-small' }, 'Sent to your journal with its chart. ', h('a', { href: j.url, target: '_blank', textContent: 'Open ↗' }), ' Write about it while it\'s fresh:'),
       h('div', { className: 'gt-row' }, setupIn),
       h('div', { className: 'gt-row' }, text),
       h('div', { className: 'gt-row' }, saveBtn, h('button', { className: 'gt-btn', textContent: 'Skip', onclick: close })),
@@ -510,12 +510,12 @@
     const box = h('input', { type: 'checkbox', onchange: () => set('alltraAuto', box.checked) });
     box.style.flex = '0 0 auto';
     get('alltraAuto').then(v => { box.checked = v !== false; });
-    return h('label', { className: 'gt-row gt-small', title: 'When a trade closes in this Alltra session, send it to the linked GrayTrading session and ask for a journal note' }, box, 'Send each trade when it closes, then journal it');
+    return h('label', { className: 'gt-row gt-small', title: 'When a trade closes in this Alltra session, send it to the linked journal session and ask for a journal note' }, box, 'Send each trade when it closes, then journal it');
   };
 
-  // ---- a GrayTrading button in Alltra's right-hand tool rail (the floating button stays where there's no rail) ----
-  const railBtn = h('button', { type: 'button', className: 'opt-ur__btn ported-nav-row st-navtool', title: 'GrayTrading' });
-  railBtn.setAttribute('aria-label', 'GrayTrading');
+  // ---- a journal button in Alltra's right-hand tool rail (the floating button stays where there's no rail) ----
+  const railBtn = h('button', { type: 'button', className: 'opt-ur__btn ported-nav-row st-navtool', title: 'Backtest journal' });
+  railBtn.setAttribute('aria-label', 'Backtest journal');
   railBtn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 21.5 12 12 21.5 2.5 12Z"/><path d="M12 8 16 12 12 16 8 12Z" fill="currentColor"/></svg>';
   railBtn.onclick = () => openSend();
   railBtn.oncontextmenu = ev => { ev.preventDefault(); openLink(true); };
@@ -552,7 +552,7 @@
   check();
   setInterval(() => { check(); if (onOptimizer()) placeRail(); }, 700);
 
-  // The toolbar popup asks which GrayTrading session this page is linked to.
+  // The toolbar popup asks which journal session this page is linked to.
   chrome.runtime.onMessage.addListener((m, _s, reply) => {
     if (m?.type !== 'gt-read') return;
     get('gtAlltraLinks').then(links => reply({ session: (links || {})[alltraSession()] || null, date: new Date().toLocaleDateString('en-CA') }));

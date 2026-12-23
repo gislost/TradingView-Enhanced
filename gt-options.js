@@ -44,7 +44,7 @@ export async function serverForm({ onDone, onCancel } = {}) {
     el('label', {}, 'Server address', input),
     el('div', { className: 'srv-row' }, save, allow, cancel, remove),
     msg,
-    el('div', { className: 'srv-help', textContent: 'The address of the GrayTrading server you sign in to. Backtest trades from the toolbar popup and the Alltra button go there, with the sign-in you already have on that site in this browser. When you save, the browser asks you to let the extension reach that site, and only that site.' }));
+    el('div', { className: 'srv-help', textContent: 'The address of the journal server you sign in to. Backtest trades from the toolbar popup and the Alltra button go there, with the sign-in you already have on that site in this browser. When you save, the browser asks you to let the extension reach that site, and only that site.' }));
 
   // What the saved address can do now.
   async function showState() {
@@ -96,7 +96,7 @@ if (document.documentElement.dataset.page === 'options') {
     p { margin: 0; color: var(--muted); font-size: 13px; }` }));
   const main = el('main', {},
     el('h1', { textContent: 'TradingView Enhanced' }),
-    el('h2', { textContent: 'Backtest logging (GrayTrading)' }),
+    el('h2', { textContent: 'Backtest logging' }),
     el('p', { textContent: 'Set the server address to log backtest trades from the toolbar popup and from Alltra. Leave it empty and the extension sends nothing anywhere.' }));
   document.body.append(main);
   main.append(await serverForm());

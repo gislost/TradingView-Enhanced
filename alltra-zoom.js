@@ -4,7 +4,7 @@
 // over the chart as if the mouse were just left of the price scale, so its own zoom anchors there. The real
 // event still goes through (nothing is faked or re-sent); only its mouse position is changed. Scrolling over
 // the price scale or the time scale, and sideways (trackpad) scrolling, are left alone.
-// gt-alltra.js switches it on and off from the GrayTrading card: <html data-tve-tv-zoom="1">.
+// gt-alltra.js switches it on and off from the journal card: <html data-tve-tv-zoom="1">.
 (() => {
   if (window.__tveAlltraZoom) return;
   window.__tveAlltraZoom = true;

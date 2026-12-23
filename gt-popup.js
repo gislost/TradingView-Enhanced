@@ -1,4 +1,4 @@
-// Browser extension: the toolbar popup (top right). Logs a backtest trade into a GrayTrading session:
+// Browser extension: the toolbar popup (top right). Logs a backtest trade into a journal session:
 // pick the session (the last one is remembered), set direction, strategy, tags, note and date, then
 // Win / Loss / BE (or a custom R). A screenshot of the current tab is attached when the popup opens;
 // Ctrl+V adds a pasted image. If the tab has a chart the extension can read (see gt-page.js), its
@@ -72,7 +72,7 @@ document.head.insertAdjacentHTML('beforeend', `<style>${CSS}</style>`);
 // link is there whenever an address is set.
 function gate(msg, link = false) {
   const srv = state.server;
-  document.body.innerHTML = `<div class="gate"><b>GrayTrading backtests</b><div>${esc(msg)}</div>
+  document.body.innerHTML = `<div class="gate"><b>Backtest journal</b><div>${esc(msg)}</div>
     ${link && srv ? `<a class="btn" href="${esc(srv)}/" target="_blank">Open ${esc(serverHost(srv))}</a>` : ''}
     ${srv ? '<a href="#" class="sub" id="change">Change server address</a>' : ''}</div>`;
   $('#change')?.addEventListener('click', e => { e.preventDefault(); askServer(true); });
@@ -81,7 +81,7 @@ function gate(msg, link = false) {
 // The server address form: before the first use, or to change it.
 async function askServer(canCancel = false) {
   const form = await serverForm({ onDone: s => { if (s) start(); }, onCancel: canCancel ? () => start() : null });
-  document.body.innerHTML = `<div class="gate"><b>GrayTrading backtests</b>
+  document.body.innerHTML = `<div class="gate"><b>Backtest journal</b>
     <div>${state.server ? 'Where should backtest trades go?' : 'Set your server address to log backtest trades.'}</div></div>`;
   document.querySelector('.gate').append(form);
   $('#srv-input').focus();
@@ -97,7 +97,7 @@ function askAccess() {
 
 function render() {
   document.body.innerHTML = `<main>
-    <header><b>Log backtest trade</b><a href="#" id="open" title="Open this session in GrayTrading">Open ↗</a></header>
+    <header><b>Log backtest trade</b><a href="#" id="open" title="Open this session in your journal">Open ↗</a></header>
     <label>Session<select id="session">${state.sessions.map(b =>
       `<option value="${b.id}">${esc(b.name)}${b.instrument ? ` · ${esc(b.instrument)}` : ''} (${b.trades || 0})</option>`).join('')}</select></label>
     <div id="page" class="page" hidden></div>
@@ -269,7 +269,7 @@ async function readPage(tab) {
   try {
     const d = await chrome.tabs.sendMessage(tab.id, { type: 'gt-read' });
     if (!d) return;
-    // The GrayTrading session this page is linked to (an Alltra optimizer session).
+    // The journal session this page is linked to (an Alltra optimizer session).
     if (d.session && d.session !== state.session?.id && state.sessions.some(b => b.id === d.session)) {
       $('#session').value = d.session;
       await chooseSession(d.session);
@@ -299,7 +299,7 @@ async function start() {
     if (e.status === 401) return gate(`Sign in to ${serverHost(state.server)} in this browser, then open this again.`, true);
     return gate(e.message, e.status !== 0);
   }
-  if (!state.sessions.length) return gate('No backtest sessions yet. Make one under Backtests in GrayTrading, then open this again.', true);
+  if (!state.sessions.length) return gate('No backtest sessions yet. Make one under Backtests in your journal, then open this again.', true);
   const { gtForm = {} } = await chrome.storage.local.get('gtForm');
   state.dir = gtForm.dir || 'long';
   state.tags = gtForm.tags || [];

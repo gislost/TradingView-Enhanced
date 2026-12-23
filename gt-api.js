@@ -1,4 +1,4 @@
-// Browser extension: talks to your GrayTrading server for backtest logging. Used by the toolbar popup
+// Browser extension: talks to your journal server for backtest logging. Used by the toolbar popup
 // (gt-popup.js), the settings page (gt-options.js) and the background worker (ext-background.js, for the
 // in-page Send button on alltra.app).
 // There is no built-in address. You type your server's address once (kept in the extension's storage as
@@ -90,7 +90,7 @@ async function call(path, opts = {}) {
   }
   let data = {};
   try { data = await res.json(); } catch {}
-  if (!res.ok) throw Object.assign(new Error(data.error || `GrayTrading said ${res.status}`), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(data.error || `The journal server said ${res.status}`), { status: res.status });
   return data;
 }
 
@@ -100,7 +100,7 @@ export const createSession = async b => (await call('/api/backtests', {
   method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b),
 })).backtest;
 
-// Stores a candle window as a GrayTrading chart (POST /api/charts/upload). Returns { key, bars, ... }.
+// Stores a candle window as a journal chart (POST /api/charts/upload). Returns { key, bars, ... }.
 export async function uploadChart(c) {
   const data = await call('/api/charts/upload', {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(c),
@@ -115,13 +115,13 @@ export const rememberSession = id => chrome.storage.local.set({ gtSession: +id }
 // The session to log into: the one asked for, else the last one used if it still exists, else the newest.
 export async function pickSession(id) {
   const list = await listSessions();
-  if (!list.length) throw Object.assign(new Error('No backtest sessions yet. Make one in GrayTrading first.'), { status: 404 });
+  if (!list.length) throw Object.assign(new Error('No backtest sessions yet. Make one in your journal first.'), { status: 404 });
   const want = id || await lastSession();
   return list.find(b => b.id === +want) || list[0];
 }
 
 // A data: URL from captureVisibleTab -> WebP (JPEG if WebP isn't available) at most 1600px on the long
-// side and under 1 MB, the same limits GrayTrading's own uploader keeps to.
+// side and under 1 MB, the same limits the journal's own uploader keeps to.
 const MAX_SIDE = 1600, MAX_BYTES = 1024 * 1024;
 export async function shrink(src) {
   const bmp = await createImageBitmap(src instanceof Blob ? src : await (await fetch(src)).blob());
@@ -157,7 +157,7 @@ export const today = () => {
 };
 
 // Uploads the screenshots (data: URLs or Blobs, at most 4), then adds the trade. Returns { trade, session }.
-// The fields GrayTrading keeps on a backtest trade, cleaned up.
+// The fields the journal keeps on a backtest trade, cleaned up.
 const tradeBody = t => ({
     date: /^\d{4}-\d{2}-\d{2}$/.test(t.date || '') ? t.date : today(),
     direction: t.direction === 'short' ? 'short' : 'long',

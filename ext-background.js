@@ -35,7 +35,7 @@ chrome.runtime.onConnect.addListener(port => {
   });
 });
 
-// GrayTrading backtest logging for the Send button on alltra.app (gt-alltra.js). Only that site's content
+// Backtest logging for the Send button on alltra.app (gt-alltra.js). Only that site's content
 // script may ask. The requests go to the server address you set (gt-api.js) with your own signed-in
 // session there; with no address set they go nowhere and the answer says so.
 const ALLTRA = /^https:\/\/([\w-]+\.)*alltra\.app$/;

@@ -9,7 +9,7 @@
 // color themes, ICT indicators and the panel (ntkeep.js, ninja.js, nttf.js, ntrisk.js, skin.js, colors.js, ntind.js, ntfav.js, panel.js) in NinjaTrader Web's TradingView chart
 // (web-trader.ninjatrader.com), and call the Claude API
 // (api.anthropic.com) from its background worker for Ask Claude. Its toolbar popup (gt-popup.js) logs
-// backtest trades to a GrayTrading server and, through activeTab, screenshots only the tab it was opened on.
+// backtest trades to a journal server and, through activeTab, screenshots only the tab it was opened on.
 // On alltra.app (gt-alltra.js) it adds a button that sends the optimizer chart to that server. The server
 // has no built-in address: you type it in the popup or on the settings page (gt-options.js), and only then
 // does the browser ask to let the extension reach that one site. Nothing else: no other sites, no tabs,
@@ -71,10 +71,10 @@ export function buildExtension({ themes, indicators, version }) {
     permissions: ['storage', 'activeTab'],
     // alltra.app: the Send-to-backtest button on Alltra's optimizer, and screenshots of that tab.
     host_permissions: ['https://api.anthropic.com/*', 'https://alltra.app/*', 'https://*.alltra.app/*'],
-    // Your GrayTrading server: none is granted at install. When you save its address, the extension asks
+    // Your journal server: none is granted at install. When you save its address, the extension asks
     // for that one site (chrome.permissions.request), and gives it up again when you change or remove it.
     optional_host_permissions: ['https://*/*', 'http://*/*'],
-    action: { default_title: 'Log a backtest trade to GrayTrading', default_popup: 'popup.html' },
+    action: { default_title: 'Log a backtest trade', default_popup: 'popup.html' },
     options_ui: { page: 'options.html', open_in_tab: true },
     background: { service_worker: 'background.js', type: 'module' },
     content_scripts: [
@@ -94,7 +94,7 @@ export function buildExtension({ themes, indicators, version }) {
     `if (location.protocol === 'blob:') window.__tvChartThemes = ${JSON.stringify(themes)};`,
     `window.__tvVersion = ${JSON.stringify(version)};`,
   ].join('\n') + '\n');
-  writeFileSync(join(EXT_DIR, 'popup.html'), '<!doctype html><html><head><meta charset="utf-8"><title>GrayTrading backtest</title></head><body><script type="module" src="gt-popup.js"></script></body></html>\n');
+  writeFileSync(join(EXT_DIR, 'popup.html'), '<!doctype html><html><head><meta charset="utf-8"><title>Backtest journal</title></head><body><script type="module" src="gt-popup.js"></script></body></html>\n');
   writeFileSync(join(EXT_DIR, 'options.html'), '<!doctype html><html data-page="options"><head><meta charset="utf-8"><title>TradingView Enhanced settings</title></head><body><script type="module" src="gt-options.js"></script></body></html>\n');
   for (const [to, from] of Object.entries(COPY)) writeFileSync(join(EXT_DIR, to), readFileSync(join(here, from)));
   return EXT_DIR;

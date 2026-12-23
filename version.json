@@ -1,5 +1,5 @@
 {
-  "version": 31,
+  "version": 32,
   "files": [
     "launch.mjs",
     "update.mjs",
@@ -25,6 +25,12 @@
     "gt-popup.js",
     "gt-options.js",
     "gt-alltra.js",
-    "alltra-zoom.js"
+    "alltra-zoom.js",
+    "ninja.js",
+    "nttf.js",
+    "ntrisk.js",
+    "ntkeep.js",
+    "ntind.js",
+    "ntfav.js"
   ]
 }
