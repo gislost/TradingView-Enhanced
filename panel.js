@@ -227,6 +227,64 @@
     setTimeout(() => search.focus());
   }
 
+  // ── Templates that keep themselves up to date ────────────────────────────
+  // Once the [TVE] templates are in the account, they're saved again by themselves when their colors or settings
+  // change: after an update of these files, or when the chart goes from dark to light or back. Only the ones that
+  // changed are saved. One you removed stays removed, and nothing is added for someone who never added them.
+  const TPL_KEY = 'tveTplSaved'; // { "<template name>": hash of what was last saved }
+  const tplAuto = () => { try { return localStorage.tveTplAuto !== 'off'; } catch { return false; } };
+  const tplSaved = () => { try { return JSON.parse(localStorage[TPL_KEY] || 'null'); } catch { return null; } };
+  const hash = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = (h * 33 ^ s.charCodeAt(i)) >>> 0; return h.toString(36); };
+  // What each template would be saved as on the chart that's open now.
+  const tplHashes = list => Object.fromEntries((window.__tvColors?.fitTemplates?.(list) || list).map(t => [t.name, hash(JSON.stringify(t.content))]));
+  let tplBusy = false;
+  async function saveTemplates(list, mode) {
+    tplBusy = true;
+    try {
+      const T = window.__tvTemplates, hashes = tplHashes(list), out = await T.install(list, mode);
+      try {
+        if (mode === 'remove') delete localStorage[TPL_KEY];
+        else {
+          const rec = tplSaved() || {};
+          for (const t of list) {
+            const lines = out.filter(l => l.endsWith(` ${t.name}`));
+            if (lines.some(l => /^(saved|updated|renamed)/.test(l)) && !lines.some(l => l.startsWith('FAILED'))) rec[t.name] = hashes[t.name];
+          }
+          localStorage[TPL_KEY] = JSON.stringify(rec);
+        }
+      } catch {}
+      return out;
+    } finally { tplBusy = false; }
+  }
+  async function autoTemplates() {
+    const list = window.__tvTemplates.list, rec = tplSaved(), hashes = tplHashes(list);
+    const changed = list.filter(t => rec?.[t.name] !== hashes[t.name]);
+    if (!changed.length) return;
+    const have = {};
+    for (const tool of new Set(list.map(t => t.tool))) {
+      const r = await fetch(`/drawing-templates/${tool}/`, { credentials: 'same-origin' });
+      const names = r.ok ? await r.json() : null;
+      if (!Array.isArray(names)) return; // signed out
+      have[tool] = names;
+    }
+    const inAccount = t => have[t.tool].includes(t.name);
+    if (!list.some(inAccount)) return;
+    // Not in the account: a new template if we never saved it, otherwise one you removed.
+    const todo = changed.filter(t => inAccount(t) || (rec && !(t.name in rec)));
+    if (todo.length && !tplBusy && tplAuto()) await saveTemplates(todo, 'update');
+  }
+  // Runs once the background has been the same for two checks, then only when this tab's background changes, so two
+  // tabs with different charts don't keep saving over each other.
+  let shadeSeen = null, shadeDone = null;
+  const tplTimer = NT ? 0 : setInterval(() => {
+    const shade = window.__tvColors?.templateShade?.();
+    if (!window.__tvTemplates || !shade || tplBusy || !tplAuto()) return;
+    if (shade !== shadeSeen) { shadeSeen = shade; return; }
+    if (shade === shadeDone) return;
+    shadeDone = shade;
+    autoTemplates().catch(e => console.warn('[tve-templates]', e));
+  }, 4000);
+
   function templates(body) {
     const T = window.__tvTemplates;
     if (!T) return body.append(el('p', { className: 'tve-note', textContent: 'Templates aren’t loaded.' }));
@@ -248,7 +306,7 @@
       // TradingView loads each tool's template menu once and keeps it until restart, so a menu
       // that was already opened won't show the change yet.
       try {
-        log.textContent = [...await T.install(T.list, mode), '', 'If a drawing tool’s Template menu doesn’t show the change, restart TradingView.'].join('\n');
+        log.textContent = [...await saveTemplates(T.list, mode), '', 'If a drawing tool’s Template menu doesn’t show the change, restart TradingView.'].join('\n');
       } catch (e) { log.textContent = `Failed: ${e.message}`; }
       for (const b of btns.children) b.disabled = false;
       refresh();
@@ -264,10 +322,15 @@
       el('button', { className: 'tve-btn', textContent: 'Update', onclick: run('update') }),
       remove);
     const count = el('p', { className: 'tve-note', style: 'margin:0 0 12px' });
+    const auto = el('label', { className: 'tve-switch' },
+      el('input', { type: 'checkbox', checked: tplAuto(), onchange: e => {
+        try { localStorage.tveTplAuto = e.target.checked ? 'on' : 'off'; } catch {}
+        shadeDone = null; // check again now
+      } }), el('b'), el('span', { textContent: 'Update by themselves' }));
     body.append(
       el('p', { style: 'margin:0 0 6px', textContent: 'ICT drawing templates. They show up in each drawing tool’s template menu, starting with [TVE].' }),
-      count, chips, btns,
-      el('p', { className: 'tve-note', style: 'margin:0', textContent: 'Your own templates are never changed. Update replaces the [TVE] ones with the latest version.' }),
+      count, chips, btns, auto,
+      el('p', { className: 'tve-note', style: 'margin:0', textContent: 'Your own templates are never changed. The [TVE] ones are saved again when a new version changes them or you switch between a dark and a light chart, so their colors show on the chart you have. Drawings you already made keep their colors until you pick the template again.' }),
       log);
     refresh();
   }
@@ -584,6 +647,7 @@
       close(); style?.remove(); button?.closest('.tve-group')?.remove();
       if (NT) button?.remove();
       clearInterval(mountTimer);
+      clearInterval(tplTimer);
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('mousedown', onDown, true);
       window.removeEventListener('tv-skin-change', onSkin);

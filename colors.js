@@ -155,7 +155,7 @@
   function readable(col, bg) {
     if (contrast(col, bg) >= MIN_CONTRAST) return null;
     const to = lum(bg) > 0.4 ? 0 : 255;
-    for (let k = 0.1; k <= 1.001; k += 0.1) {
+    for (let k = 0.05; k <= 1.001; k += 0.05) {
       const c = col.slice(0, 3).map(v => Math.round(v + (to - v) * k));
       if (contrast(c, bg) >= MIN_CONTRAST) return c;
     }
@@ -171,6 +171,25 @@
     const skin = window.__tvSkin?.backdrop?.();
     if (skin) return parseColor(skin);
     try { return parseColor(chart.chartModel().backgroundColor().value()); } catch { return null; }
+  }
+
+  // Drawing templates, colored for the chart they're saved from. Their colors are made for dark charts, so on a light
+  // one each color too pale to see is darkened, keeping its hue. NQCam's own templates are already made for light.
+  const templateBg = () => { try { return backdrop(tvApi().chart(0)); } catch { return null; } };
+  // What the templates' colors depend on: 'dark' (they're all the same there), or a light background's color. Null
+  // until the chart is ready.
+  const templateShade = () => { const bg = templateBg(); return bg && (lum(bg) > 0.4 ? bg.slice(0, 3).join() : 'dark'); };
+  function fitTemplates(list) {
+    const bg = templateBg();
+    if (!bg || lum(bg) <= 0.4) return list;
+    const fit = v => {
+      if (typeof v === 'string') {
+        const col = /^rgba?\(/i.test(v) && parseColor(v), c = col && readable(col, bg);
+        return c ? `rgba(${c.join(', ')}, ${col[3]})` : v;
+      }
+      return v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fit(x)])) : v;
+    };
+    return list.map(t => (/\bNQCam\b/.test(t.name) ? t : { ...t, content: fit(t.content) }));
   }
 
   function fixText() {
@@ -207,7 +226,7 @@
   const current = () => { try { return localStorage.tvColorTheme || null; } catch { return null; } };
   const setAutoFix = on => { try { localStorage.tvTextFix = on ? 'on' : 'off'; } catch {} fixText(); };
 
-  window.__tvColors = { apply, themes, current, parsePasted, autoFix, setAutoFix, fixText, presets: PRESETS,
+  window.__tvColors = { apply, themes, current, parsePasted, autoFix, setAutoFix, fixText, fitTemplates, templateShade, presets: PRESETS,
     dispose: () => { clearInterval(fixTimer); clearInterval(startupTimer); window.removeEventListener('tv-skin-change', reapply); },
   };
 })();

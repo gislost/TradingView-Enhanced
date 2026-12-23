@@ -179,6 +179,8 @@ export async function pageInstall(templates, mode) {
     const r = await fetch(`/drawing-template/${t.tool}/?templateName=${encodeURIComponent(t.oldName)}`, { credentials: 'same-origin' });
     try { return r.ok && sameStyle(JSON.parse((await r.json()).content), t.content); } catch { return false; }
   };
+  // What gets saved: the same templates, darkened where needed if the chart is light (colors.js).
+  const fitted = new Map((window.__tvColors?.fitTemplates?.(templates) || templates).map(t => [t.name, JSON.stringify(t.content)]));
   const out = [];
   // Templates we used to add and dropped: Update and Remove all delete them. (Listed in here because this
   // function is sent to the page as text.)
@@ -196,7 +198,7 @@ export async function pageInstall(templates, mode) {
     body.append('tool', t.tool);
     if (old) {
       if (mode !== 'remove' && !have) {
-        const r = await post('/save-drawing-template/', { name: t.name, tool: t.tool, content: JSON.stringify(t.content) });
+        const r = await post('/save-drawing-template/', { name: t.name, tool: t.tool, content: fitted.get(t.name) });
         if (!r.ok) { out.push(`FAILED ${r.status} ${t.name}`); continue; }
       }
       const r = await post('/remove-drawing-template/', { name: t.oldName, tool: t.tool });
@@ -210,7 +212,7 @@ export async function pageInstall(templates, mode) {
       continue;
     }
     if (have && mode !== 'update') { out.push(`exists  ${t.name} (left alone)`); continue; }
-    body.append('content', JSON.stringify(t.content));
+    body.append('content', fitted.get(t.name));
     const r = await fetch('/save-drawing-template/', { method: 'POST', credentials: 'same-origin', body });
     out.push(`${r.ok ? (have ? 'updated' : 'saved  ') : 'FAILED ' + r.status} ${t.name}`);
   }
