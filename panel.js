@@ -448,7 +448,9 @@
   }
 
   // ── Toolbar button ───────────────────────────────────────────────────────
-  // Copies the look of TradingView's own "Quick search" button and sits just before it.
+  // Copies the look of one of TradingView's own top toolbar buttons and sits just before it: the first of these
+  // that's on screen. TradingView took Quick search and Fullscreen out of its toolbar (seen December 2026).
+  const ANCHORS = ['Quick search', 'Fullscreen mode', 'Take a snapshot'];
   const ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="28" height="28"><path fill="currentColor" d="M14 5a9 9 0 0 0 0 18c1.1 0 2-.9 2-2 0-.5-.2-1-.5-1.3-.3-.4-.5-.8-.5-1.2 0-1.1.9-2 2-2h2.4A4.6 4.6 0 0 0 24 11.9C24 8 19.5 5 14 5zm0 1c5.1 0 9 2.7 9 5.9 0 2-1.6 3.6-3.6 3.6H17a3 3 0 0 0-3 3c0 .7.3 1.4.7 1.9.2.2.3.4.3.6 0 .5-.4 1-1 1A8 8 0 0 1 14 6z"/><circle fill="currentColor" cx="9.5" cy="13" r="1.5"/><circle fill="currentColor" cx="12" cy="9.5" r="1.5"/><circle fill="currentColor" cx="16.5" cy="9.5" r="1.5"/><circle fill="currentColor" cx="19.5" cy="12.5" r="1.5"/></svg>';
   // NinjaTrader Web: a small round button you can drag anywhere (its spot is remembered), so it never has to
   // sit on top of NinjaTrader's own controls. A click without dragging opens the panel.
@@ -540,7 +542,7 @@
     }
     const shown = b => b?.isConnected && b.checkVisibility({ visibilityProperty: true });
     if (shown(button)) return;
-    const ref = [...document.querySelectorAll('[aria-label="Quick search"], [aria-label="Fullscreen mode"]')].find(shown);
+    const ref = ANCHORS.flatMap(l => [...document.querySelectorAll(`[aria-label="${l}"]`)]).find(shown);
     const group = ref?.parentElement;
     if (!group) return;
     button?.closest('.tve-group')?.remove();

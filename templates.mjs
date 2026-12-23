@@ -69,6 +69,31 @@ function trend(name, col, { style = SOLID, extend = false } = {}) {
 }
 
 const GREY = [160, 160, 180];
+
+// NQCam's posted drawing settings, made for the light NQCam color theme (colors.js).
+const BLACK = [0, 0, 0];
+function nqcam() {
+  const line = (text, style) => {
+    const t = trend(`NQCam ${text}`, BLACK, { style });
+    Object.assign(t.content, { linewidth: 1, fontsize: 12, bold: true, italic: true, horzLabelsAlign: 'right', text });
+    return t;
+  };
+  const fvg = rect('NQCam FVG', [46, 46, 46], { fill: 0.2 });
+  Object.assign(fvg.content, { color: rgba([46, 46, 46], 0), text: '' });
+  const ote = fib('NQCam Fib', [[0, BLACK], [0.5, BLACK], [0.62, BLACK], [0.705, [255, 235, 59]], [0.79, BLACK], [1, BLACK]], { fill: false });
+  Object.assign(ote.content, { showPrices: false, horzLabelsAlign: 'right' });
+  ote.content.trendline.visible = false;
+  // Colors only: account size, risk and the rest of the position tool's settings stay as they are.
+  const position = side => ({
+    tool: `LineToolRiskReward${side}`, name: `NQCam ${side}`,
+    content: {
+      fillBackground: true,
+      profitBackground: rgba([55, 107, 137], 0.2), profitBackgroundTransparency: 80,
+      stopBackground: rgba([94, 105, 119], 0.2), stopBackgroundTransparency: 80,
+    },
+  });
+  return [fvg, line('SSL', SOLID), line('BSL', SOLID), line('SMT', DOTTED), ote, position('Long'), position('Short')];
+}
 const pd = (text, col, opts) => rect(text, col, { extend: true, ...opts });
 export const PREFIX = '[TVE] ';
 export const TEMPLATES = [
@@ -81,7 +106,6 @@ export const TEMPLATES = [
   fib('STDV Projections', [[1, GREY], [0, GREY], [-1, BSL, '-1'], [-1.5, NEUTRAL, '-1.5'], [-2, GOLD, '-2'], [-2.5, BEAR, '-2.5'], [-4, SSL, '-4']], { fill: false }),
 
   // PD arrays (stop where you draw them)
-  rect('Bullish FVG', BULL, { mid: true }), rect('Bearish FVG', BEAR, { mid: true }),
   rect('Bullish OB', BULL, { mid: true }), rect('Bearish OB', BEAR, { mid: true }),
   rect('Bullish RB', BULL, { style: DASHED }), rect('Bearish RB', BEAR, { style: DASHED }),
   rect('Bullish BB', BULL, { width: 2, fill: 0.12 }), rect('Bearish BB', BEAR, { width: 2, fill: 0.12 }),
@@ -98,9 +122,9 @@ export const TEMPLATES = [
   pd('Bullish FPRFVG', BULL, { width: 2, fill: 0.12, style: DOTTED, mid: true, bold: true }), pd('Bearish FPRFVG', BEAR, { width: 2, fill: 0.12, style: DOTTED, mid: true, bold: true }),
   pd('Bullish FPDFVG', BULL, { width: 3, fill: 0.26, mid: true, bold: true }), pd('Bearish FPDFVG', BEAR, { width: 3, fill: 0.26, mid: true, bold: true }),
 
-  // Bias zones
-  rect('Bullish HTF', BULL, { width: 2, fill: 0.22, bold: true }), rect('Bearish HTF', BEAR, { width: 2, fill: 0.22, bold: true }),
-  rect('Bullish LTF', BULL, { style: DASHED, fill: 0.1 }), rect('Bearish LTF', BEAR, { style: DASHED, fill: 0.1 }),
+  // Bias zones, with a line at 0.5. These cover plain FVGs too.
+  rect('Bullish HTF', BULL, { width: 2, fill: 0.22, mid: true, bold: true }), rect('Bearish HTF', BEAR, { width: 2, fill: 0.22, mid: true, bold: true }),
+  rect('Bullish LTF', BULL, { style: DASHED, fill: 0.1, mid: true }), rect('Bearish LTF', BEAR, { style: DASHED, fill: 0.1, mid: true }),
 
   // Liquidity
   ray('BSL Major', 'BSL', BSL, { width: 2 }), ray('BSL Minor', 'BSL', BSL, { style: DASHED }),
@@ -128,6 +152,9 @@ export const TEMPLATES = [
       precision: 'default',
     },
   },
+
+  // NQCam's look
+  ...nqcam(),
 ].map(t => ({ ...t, oldName: t.name, name: PREFIX + t.name }));
 
 // Runs inside the TradingView page, using its logged-in session. The panel's Templates tab uses it too.
@@ -153,6 +180,14 @@ export async function pageInstall(templates, mode) {
     try { return r.ok && sameStyle(JSON.parse((await r.json()).content), t.content); } catch { return false; }
   };
   const out = [];
+  // Templates we used to add and dropped: Update and Remove all delete them. (Listed in here because this
+  // function is sent to the page as text.)
+  const RETIRED = [['LineToolRectangle', '[TVE] Bullish FVG'], ['LineToolRectangle', '[TVE] Bearish FVG']];
+  if (mode === 'update' || mode === 'remove') for (const [tool, name] of RETIRED) {
+    if (!(await list(tool)).includes(name)) continue;
+    const r = await post('/remove-drawing-template/', { name, tool });
+    out.push(`${r.ok ? 'removed' : 'FAILED ' + r.status} ${name}`);
+  }
   for (const t of templates) {
     const have = (await list(t.tool)).includes(t.name);
     const old = await oldCopy(t);

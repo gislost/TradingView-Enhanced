@@ -13,6 +13,8 @@
     { name: 'Aurora', bull: '#19FFB0', bear: '#FF5D8F', bg: '#020611', text: '#A7C4D4' },
     ...(window.__tveNT ? [{ name: 'NinjaTrader', bull: '#03946C', bear: '#F80746', bg: '#07090E', text: '#B3B8BF' }] : []),
     { name: 'Matrix', bull: '#39FF7A', bear: '#0D3D1F', bearBorder: '#39FF7A', bearWick: '#39FF7A', bg: '#020A04', text: '#7DFFA8' },
+    // NQCam's posted chart settings. hideEth: no shading over electronic trading hours.
+    { name: 'NQCam', bull: '#B2B5BE', bullWick: '#000000', bullBorder: '#000000', bear: '#434651', bearWick: '#000000', bearBorder: '#000000', bg: '#D1D4DC', text: '#000000', hideEth: true },
   ];
 
   // chartthemes.com JSON -> our shape
@@ -70,11 +72,30 @@
     return o;
   }
 
+  // The shading behind electronic trading hours. A theme with hideEth makes it fully see-through; the next theme
+  // without it puts back what was there before.
+  function ethShading(chart, i, hide) {
+    try {
+      const v = chart.chartModel().sessions().properties().childs().sessionHighlight.childs().backgrounds.childs().electronic.childs().transparency;
+      const key = `tveEthShading${i}`, saved = localStorage[key];
+      if (hide) {
+        if (saved === undefined) localStorage[key] = v.value();
+        v.setValue(100);
+      } else if (saved !== undefined) {
+        v.setValue(Number(saved));
+        delete localStorage[key];
+      }
+    } catch {}
+  }
+
   // Applies to every chart in the layout.
   function apply(t) {
     const api = tvApi();
     const n = api.chartsCount ? api.chartsCount() : 1;
-    for (let i = 0; i < n; i++) api.chart(i).applyOverrides(overridesFor(t));
+    for (let i = 0; i < n; i++) {
+      api.chart(i).applyOverrides(overridesFor(t));
+      ethShading(api.chart(i), i, t.hideEth === true);
+    }
     try { localStorage.tvColorTheme = t.name; localStorage.tvColorThemeData = JSON.stringify(t); } catch {}
   }
 
