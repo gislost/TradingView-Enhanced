@@ -3,6 +3,7 @@
 // never reaches the TradingView page. Read-only: Claude's only tool is web search, as in the launcher.
 import Anthropic from './anthropic.js';
 import { createClaude } from './claude-core.js';
+import { handleZeroGex } from './zerogex-core.js';
 import { server, listSessions, createSession, logTrade, updateTrade, uploadChart } from './gt-api.js';
 
 // The worker is stopped when idle, so chats are kept in session storage (cleared when the browser closes)
@@ -30,8 +31,10 @@ chrome.runtime.onConnect.addListener(port => {
   if (port.name !== 'claude' || !/^https:\/\/([\w-]+\.)*tradingview\.com$/.test(port.sender?.origin || '')) return port.disconnect();
   port.onMessage.addListener(async payload => {
     if (typeof payload !== 'string') return;
+    const reply = obj => { try { port.postMessage(obj); } catch {} };
+    if (handleZeroGex(payload, reply)) return; // gamma levels from zerogex.io
     await ready;
-    handle(payload, obj => { try { port.postMessage(obj); } catch {} });
+    handle(payload, reply);
   });
 });
 

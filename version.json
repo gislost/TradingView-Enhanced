@@ -1,5 +1,5 @@
 {
-  "version": 32,
+  "version": 33,
   "files": [
     "launch.mjs",
     "update.mjs",
@@ -21,6 +21,8 @@
     "ext-background.js",
     "ext-anthropic.js",
     "TVE Browser Extension.cmd",
+    "zerogex.js",
+    "zerogex-core.js",
     "gt-api.js",
     "gt-popup.js",
     "gt-options.js",

@@ -234,7 +234,7 @@
   // Bridge to claude.mjs
   let seq = 0;
   const handlers = new Map();
-  const bridge = () => typeof window.__tvClaude === 'function';
+  const bridge = () => typeof window.__tvClaude === 'function' && !window.__tvNoClaude; // set by launch.mjs without the SDK
   function request(obj, onMsg) {
     const id = `r${++seq}`;
     if (onMsg) handlers.set(id, onMsg);

@@ -56,7 +56,7 @@ Click the extension's icon in the browser toolbar (top right; pin it from the pu
 
 **TradingView-style scroll zoom (Alltra):** Alltra's chart zooms around the mouse; with this on (the default), scrolling over the chart zooms from its right edge, keeping the newest bars in place, like TradingView. Scrolling over the price or time scale and sideways scrolling are unchanged. Switch it off in the journal card.
 
-The extension only runs on `tradingview.com/chart` pages, `web-trader.ninjatrader.com` and `alltra.app`. Its other permissions are `api.anthropic.com`, for Ask Claude, `alltra.app`, for the Send button there, the one server address you enter for backtest logging (asked for when you save it, and dropped when you change or remove it), and `activeTab`, which lets the toolbar popup screenshot the tab you opened it on (only when you open it). It can't read other sites, your history or cookies, and it can't place, change or cancel orders. For Ask Claude, the browser keeps its own copy of your API key in the extension's storage (paste it once in the Ask Claude popup), never in the TradingView page.
+The extension only runs on `tradingview.com/chart` pages, `web-trader.ninjatrader.com` and `alltra.app`. Its other permissions are `api.anthropic.com`, for Ask Claude, `zerogex.io`, to read its free gamma levels page, `alltra.app`, for the Send button there, the one server address you enter for backtest logging (asked for when you save it, and dropped when you change or remove it), and `activeTab`, which lets the toolbar popup screenshot the tab you opened it on (only when you open it). It can't read other sites, your history or cookies, and it can't place, change or cancel orders. For Ask Claude, the browser keeps its own copy of your API key in the extension's storage (paste it once in the Ask Claude popup), never in the TradingView page.
 
 ## Use
 
@@ -82,6 +82,15 @@ Each time it starts, the launcher downloads every `.pine` file in the repo's `in
 - **TVE All-in-One**: built automatically from all the others, so one indicator slot holds everything. Each part has a master switch at the top of its section in Settings (**Show first presented FVGs**, **Show NDOG / NWOG**, **ORG**), plus its own switches for each type.
 
 Writing your own: put one indicator per `.pine` file in `indicators/`, and add a line `// @tve-body` after the `indicator(...)` call. Everything below that line is copied into the All-in-One, so give your variables and functions their own prefix (`fp_`, `og_`, ...) so they can't clash with another indicator's. `node indicators.mjs --check` compiles them all, and `--build` writes the All-in-One to `indicators/TVE All-in-One.pine` (not committed).
+
+### ZeroGEX gamma levels
+
+The [ZeroGEX Daily Gamma Levels](https://www.tradingview.com/script/FyyCXQwa-ZeroGEX-Daily-Gamma-Levels/) indicator needs its numbers typed in every day. With it on a chart, the call wall, gamma flip, put wall and max pain are filled in from [zerogex.io](https://zerogex.io/spx-gamma-levels), along with the symbol and the time the numbers are from. **Indicators** → **Add to this chart** adds it (TradingView's indicator search may not list it).
+
+- Works on SPX, SPY, QQQ, NDX, ES and NQ, and MES and MNQ. Every chart in the layout gets the levels for its own symbol. On other symbols, filled-in levels are hidden.
+- The free levels are about 15 minutes delayed, and are checked every 5 minutes while the indicator is on a chart. Outside market hours they're the last ones ZeroGEX published; the indicator's info box shows when.
+- Levels you type yourself are replaced on those symbols. Turn off **Fill in by itself** to keep your own. Colors and other settings are never changed.
+- If ZeroGEX can't be read or its page changes, the levels on the chart stay as they were and the panel says why.
 
 ### Ask Claude (ICT)
 

@@ -1,7 +1,7 @@
 // Browser extension, content-script side (the extension's isolated world on the TradingView page).
-// Relays Ask Claude requests from the page (ext-page.js) to the background worker (ext-background.js), which
+// Relays Ask Claude and gamma level requests from the page (ext-page.js) to the background worker (ext-background.js), which
 // holds the API key, and sends its replies back. Only strings are passed on, and only the four request
-// types claude-core.js accepts do anything there.
+// types claude-core.js accepts, and zerogex-core.js's one, do anything there.
 (() => {
   const TAG = 'tve-ext';
   let port = null;

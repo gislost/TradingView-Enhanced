@@ -335,7 +335,46 @@
     refresh();
   }
 
+  // ZeroGEX gamma levels (zerogex.js): fills in that indicator from the site.
+  let zgOff = null;
+  function zeroGex(body) {
+    const Z = window.__tvZeroGex;
+    zgOff?.(); zgOff = null;
+    if (!Z) return;
+    const info = el('p', { className: 'tve-note', style: 'margin:0' });
+    const add = el('button', { className: 'tve-btn', textContent: 'Add to this chart' });
+    const now = el('button', { className: 'tve-btn', textContent: 'Fill in now', onclick: () => Z.fillNow() });
+    let failed = '';
+    add.onclick = async () => {
+      add.disabled = true; failed = '';
+      try { await Z.add(); } catch { failed = 'TradingView didn’t add it. You may be at your plan’s indicator limit.'; }
+      add.disabled = false; draw();
+    };
+    const draw = () => {
+      const s = Z.status(), n = v => v || 'none';
+      add.style.display = s.on ? 'none' : '';
+      now.style.display = s.on ? '' : 'none';
+      now.disabled = s.waiting;
+      info.textContent = failed || (!s.on ? 'The indicator isn’t on this layout.'
+        : s.blocked ? `TradingView says: ${s.blocked}`
+        : s.error ? s.error
+        : !s.symbol ? `ZeroGEX has no levels for ${s.name || 'this symbol'}. It has SPX, SPY, QQQ, NDX, ES and NQ.`
+        : s.row ? `${s.symbol}: call wall ${n(s.row.callWall)}, flip ${n(s.row.gammaFlip)}, put wall ${n(s.row.putWall)}, max pain ${n(s.row.maxPain)}. From ${s.row.asOf}.`
+        : s.waiting ? 'Reading the levels…'
+        : s.loaded ? `ZeroGEX isn’t showing ${s.symbol} levels right now.` : 'Not read yet.');
+    };
+    zgOff = Z.onChange(() => (body.isConnected ? draw() : (zgOff?.(), zgOff = null)));
+    draw();
+    body.append(
+      el('div', { className: 'tve-h', textContent: 'ZeroGEX gamma levels' }),
+      el('label', { className: 'tve-switch' },
+        el('input', { type: 'checkbox', checked: Z.auto(), onchange: e => Z.setAuto(e.target.checked) }), el('b'), el('span', { textContent: 'Fill in by itself' })),
+      info, el('div', { className: 'tve-btns' }, add, now),
+      el('div', { className: 'tve-h', textContent: 'Your Pine indicators' }));
+  }
+
   function indicators(body) {
+    zeroGex(body);
     const I = window.__tvIndicators;
     if (!I?.list.length) return body.append(el('p', { className: 'tve-note', textContent: 'No indicators found. They come from the indicators folder of the GitHub repo and are pulled each time the launcher starts.' }));
     const log = el('div', { className: 'tve-log' });

@@ -1,4 +1,4 @@
-// Starts TradingView Desktop with a local debug port and injects skin.js, colors.js, panel.js and ai.js into every chart tab.
+// Starts TradingView Desktop with a local debug port and injects skin.js, colors.js, zerogex.js, panel.js and ai.js into every chart tab.
 // Also pulls the Pine indicators in the repo's indicators/ folder for the panel's Indicators tab,
 // and rebuilds the browser extension in extension/ (see extension.mjs).
 // Exits on its own when TradingView closes.
@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pull as pullIndicators, load as loadIndicators } from './indicators.mjs';
 import { chartThemes, pageData, buildExtension } from './extension.mjs';
+import { handleZeroGex } from './zerogex-core.js';
 
 const PORT = 9222;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -25,6 +26,7 @@ const skin = [
   pageData({ themes, indicators, version }),
   readFileSync(join(here, 'skin.js'), 'utf8'),
   readFileSync(join(here, 'colors.js'), 'utf8'),
+  readFileSync(join(here, 'zerogex.js'), 'utf8'),
   readFileSync(join(here, 'panel.js'), 'utf8'),
   readFileSync(join(here, 'ai.js'), 'utf8'),
 ].join('\n');
@@ -43,6 +45,8 @@ async function loadClaude() {
   }
 }
 const claude = await loadClaude();
+// The page's connection is there for gamma levels either way, so ai.js is told when Claude isn't.
+const noClaude = `window.__tvNoClaude = ${!claude};`;
 
 async function targets() {
   try { return await (await fetch(`${BASE}/json/list`)).json(); } catch { return null; }
@@ -67,21 +71,22 @@ function attach(t) {
   const ws = new WebSocket(t.webSocketDebuggerUrl);
   let id = 0, checkId = 0, retries = 0;
   const send = (method, params) => { ws.send(JSON.stringify({ id: ++id, method, params })); return id; };
-  // Page -> Node: the page calls window.__tvClaude(json). Node -> page: window.__tvAI.receive(obj).
+  // Page -> Node: the page calls window.__tvClaude(json). Node -> page: window.__tvAI.receive(obj), or
+  // window.__tvZeroGex.receive(obj) for gamma levels (zerogex-core.js).
   const reply = obj => {
-    if (ws.readyState === WebSocket.OPEN) send('Runtime.evaluate', { expression: `window.__tvAI?.receive(${JSON.stringify(obj)})` });
+    if (ws.readyState === WebSocket.OPEN) send('Runtime.evaluate', { expression: `window.${obj.type === 'zerogex' ? '__tvZeroGex' : '__tvAI'}?.receive(${JSON.stringify(obj)})` });
   };
   ws.onopen = () => {
-    if (claude) {
-      send('Runtime.enable');
-      send('Runtime.addBinding', { name: '__tvClaude' });
-    }
+    send('Runtime.enable');
+    send('Runtime.addBinding', { name: '__tvClaude' });
+    send('Page.addScriptToEvaluateOnNewDocument', { source: noClaude });
+    send('Runtime.evaluate', { expression: noClaude });
     send('Page.addScriptToEvaluateOnNewDocument', { source: skin });
     send('Runtime.evaluate', { expression: skin });
   };
   ws.onmessage = m => {
     const r = JSON.parse(m.data);
-    if (r.method === 'Runtime.bindingCalled' && r.params?.name === '__tvClaude') return claude?.handle(r.params.payload, reply);
+    if (r.method === 'Runtime.bindingCalled' && r.params?.name === '__tvClaude') return handleZeroGex(r.params.payload, reply) || claude?.handle(r.params.payload, reply);
     if (r.id === checkId && r.result?.result?.value === false && retries++ < 3) send('Runtime.evaluate', { expression: skin });
   };
   ws.onclose = () => attached.delete(t.id);

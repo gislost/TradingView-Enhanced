@@ -1,6 +1,6 @@
 // Builds the TradingView Enhanced browser extension (Chrome, Edge, Brave and other Chromium browsers) in the
 // extension/ folder next to this file. It loads the same page scripts the launcher injects into TradingView
-// Desktop (skin.js, colors.js, panel.js, ai.js) into tradingview.com chart tabs.
+// Desktop (skin.js, colors.js, zerogex.js, panel.js, ai.js) into tradingview.com chart tabs.
 //   node extension.mjs    pull the indicators, fetch the color themes, then (re)build extension/
 // launch.mjs also rebuilds it on every launch, so it stays current with updates. After a rebuild, click the
 // reload button on the extension in the browser's extensions page.
@@ -8,7 +8,8 @@
 // What the extension can do: run those page scripts on tradingview.com/chart pages, run the backgrounds,
 // color themes, ICT indicators and the panel (ntkeep.js, ninja.js, nttf.js, ntrisk.js, skin.js, colors.js, ntind.js, ntfav.js, panel.js) in NinjaTrader Web's TradingView chart
 // (web-trader.ninjatrader.com), and call the Claude API
-// (api.anthropic.com) from its background worker for Ask Claude. Its toolbar popup (gt-popup.js) logs
+// (api.anthropic.com) from its background worker for Ask Claude. The worker also reads the public gamma levels
+// page on zerogex.io, to fill in the ZeroGEX indicator (zerogex.js). Its toolbar popup (gt-popup.js) logs
 // backtest trades to a journal server and, through activeTab, screenshots only the tab it was opened on.
 // On alltra.app (gt-alltra.js) it adds a button that sends the optimizer chart to that server. The server
 // has no built-in address: you type it in the popup or on the settings page (gt-options.js), and only then
@@ -48,7 +49,7 @@ export function pageData({ themes, indicators, version }) {
 }
 
 const COPY = {
-  'skin.js': 'skin.js', 'colors.js': 'colors.js', 'panel.js': 'panel.js', 'ai.js': 'ai.js',
+  'skin.js': 'skin.js', 'colors.js': 'colors.js', 'zerogex.js': 'zerogex.js', 'zerogex-core.js': 'zerogex-core.js', 'panel.js': 'panel.js', 'ai.js': 'ai.js',
   'page.js': 'ext-page.js', 'bridge.js': 'ext-bridge.js', 'background.js': 'ext-background.js',
   'anthropic.js': 'ext-anthropic.js', 'claude-core.js': 'claude-core.js', 'ninja.js': 'ninja.js', 'ntind.js': 'ntind.js', 'ntfav.js': 'ntfav.js', 'nttf.js': 'nttf.js', 'ntrisk.js': 'ntrisk.js', 'ntkeep.js': 'ntkeep.js',
   'gt-api.js': 'gt-api.js', 'gt-popup.js': 'gt-popup.js', 'gt-options.js': 'gt-options.js', 'gt-alltra.js': 'gt-alltra.js', 'alltra-zoom.js': 'alltra-zoom.js',
@@ -70,7 +71,8 @@ export function buildExtension({ themes, indicators, version }) {
     // activeTab: the toolbar popup screenshots the tab you opened it on, for the backtest trade.
     permissions: ['storage', 'activeTab'],
     // alltra.app: the Send-to-backtest button on Alltra's optimizer, and screenshots of that tab.
-    host_permissions: ['https://api.anthropic.com/*', 'https://alltra.app/*', 'https://*.alltra.app/*'],
+    // zerogex.io: the free gamma levels page.
+    host_permissions: ['https://api.anthropic.com/*', 'https://zerogex.io/*', 'https://alltra.app/*', 'https://*.alltra.app/*'],
     // Your journal server: none is granted at install. When you save its address, the extension asks
     // for that one site (chrome.permissions.request), and gives it up again when you change or remove it.
     optional_host_permissions: ['https://*/*', 'http://*/*'],
@@ -78,7 +80,7 @@ export function buildExtension({ themes, indicators, version }) {
     options_ui: { page: 'options.html', open_in_tab: true },
     background: { service_worker: 'background.js', type: 'module' },
     content_scripts: [
-      { matches: charts, js: ['data.js', 'page.js', 'skin.js', 'colors.js', 'panel.js', 'ai.js'], world: 'MAIN', run_at: 'document_idle' },
+      { matches: charts, js: ['data.js', 'page.js', 'skin.js', 'colors.js', 'zerogex.js', 'panel.js', 'ai.js'], world: 'MAIN', run_at: 'document_idle' },
       { matches: charts, js: ['bridge.js'], run_at: 'document_idle' },
       { matches: ['https://alltra.app/*', 'https://*.alltra.app/*'], js: ['gt-alltra.js'], run_at: 'document_idle' },
       { matches: ['https://alltra.app/*', 'https://*.alltra.app/*'], js: ['alltra-zoom.js'], world: 'MAIN', run_at: 'document_start' },
